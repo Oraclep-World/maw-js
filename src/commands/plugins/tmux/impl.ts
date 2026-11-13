@@ -512,6 +512,29 @@ function isOrphanListSession(sessionName: string, fleetSessions: ReadonlySet<str
   return true;
 }
 
+// Session labels instead of [orphan] (Oraclep-World fork · Pleam 13 Nov 2026 "ให้ ora101 เก็บกวาดเลย"):
+//  · a tmux session grouped onto another one (herdr's herdr-NN-x views) = "mirror: <group>"
+//  · ~/.config/maw/ls-labels.json {"<session>": "<label>"} = "infra: <label>" (tmux anchor, herdr control)
+// Display only — nothing is killed or hidden.
+async function sessionLabels(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const raw = await hostExec(`${tmuxCmd()} list-sessions -F '#{session_name}\t#{session_group}'`).catch(() => "");
+  for (const line of raw.split("\n")) {
+    const [name, group] = line.split("\t");
+    if (name && group && group !== name) out.set(name, `mirror: ${group}`);
+  }
+  try {
+    const file = join(homedir(), ".config", "maw", "ls-labels.json");
+    if (existsSync(file)) {
+      const labels = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>;
+      for (const [name, label] of Object.entries(labels)) {
+        if (typeof label === "string" && !out.has(name)) out.set(name, `infra: ${label}`);
+      }
+    }
+  } catch { /* bad labels file = no labels, never break ls */ }
+  return out;
+}
+
 async function sessionCreatedTimes(): Promise<Map<string, number>> {
   const raw = await hostExec(`${tmuxCmd()} list-sessions -F '#{session_name}\t#{session_created}'`).catch(() => "");
   return parseSessionCreatedList(raw);
@@ -562,9 +585,10 @@ async function collectTmuxLsState(opts: TmuxLsOpts = {}): Promise<TmuxLsState> {
     }
   }
 
-  const [createdBySession, activityBySession] = await Promise.all([
+  const [createdBySession, activityBySession, labelBySession] = await Promise.all([
     opts.recent ? sessionCreatedTimes() : Promise.resolve(new Map<string, number>()),
     opts.active ? sessionActivityTimes() : Promise.resolve(new Map<string, number>()),
+    sessionLabels(),
   ]);
   const nowEpoch = Math.floor(Date.now() / 1000);
   const annotated: AnnotatedPane[] = allPanes.map(p => {
@@ -572,6 +596,7 @@ async function collectTmuxLsState(opts: TmuxLsOpts = {}): Promise<TmuxLsState> {
     const status: PaneStatus = ageSec < 0 ? "unknown" : ageSec < 30 ? "active" : ageSec < 300 ? "idle" : "stale";
     const session = sessionNameFromPaneTarget(p.target);
     const annotation = annotatePane(p, fleetSessions, teamByPane)
+      || labelBySession.get(session)
       || (isOrphanListSession(session, fleetSessions) ? "orphan" : "");
     return {
       id: p.id,
@@ -762,9 +787,12 @@ export async function cmdTmuxLs(opts: TmuxLsOpts = {}): Promise<void> {
       const activeTag = opts.active && panes[0]?.sessionActivity
         ? `  \x1b[90mlast ${formatAge(Math.max(0, nowEpoch - panes[0].sessionActivity))}\x1b[0m`
         : "";
-      const orphanTag = panes.length > 0 && panes.every(p => p.annotation === "orphan")
-        ? "  \x1b[33m[orphan]\x1b[0m"
+      const labelTag = panes.length > 0 && /^(mirror|infra): /.test(panes[0].annotation) && panes.every(p => p.annotation === panes[0].annotation)
+        ? `  \x1b[90m[${panes[0].annotation}]\x1b[0m`
         : "";
+      const orphanTag = labelTag || (panes.length > 0 && panes.every(p => p.annotation === "orphan")
+        ? "  \x1b[33m[orphan]\x1b[0m"
+        : "");
       if (opts.recent) {
         const sessionWidth = Math.max(18, ...sessionRows.map(([name]) => name.length));
         const created = formatSessionCreated(panes[0]?.sessionCreated);
