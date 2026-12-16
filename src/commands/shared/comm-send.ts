@@ -81,18 +81,38 @@ export async function resolveOraclePane(
 
 /** Resolve the current oracle name from CLAUDE_AGENT_NAME or the attached tmux pane. */
 /** @internal */
-export function resolveMyName(config: ReturnType<typeof loadConfig>): string {
-  if (process.env.CLAUDE_AGENT_NAME) return process.env.CLAUDE_AGENT_NAME;
+export function resolveMyName(
+  config: ReturnType<typeof loadConfig>,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string {
+  if (env.CLAUDE_AGENT_NAME) return env.CLAUDE_AGENT_NAME;
   // Only trust tmux when this process is actually running inside a tmux pane.
   // Outside tmux, `tmux display-message` can still succeed by reporting the
   // server's current/last-active session, which misattributes sender envelopes.
-  if (process.env.TMUX) {
+  if (env.TMUX) {
     try {
       const tmuxSession = require("child_process").execSync("tmux display-message -p '#{session_name}'", { encoding: "utf-8" }).trim();
       if (tmuxSession) return tmuxSession.replace(/^\d+-/, "");
     } catch {}
   }
-  return config.node || "cli";
+  // No env name, no tmux (e.g. a Claude background job): use the house from the cwd.
+  return houseNameFromCwd(cwd) ?? (config.node || "cli");
+}
+
+/** `.../floors/<team>/wt/<name>/...` -> name; else nearest `<house>-oracle[-wt-*]` segment -> house. */
+function houseNameFromCwd(cwd: string): string | undefined {
+  let path = cwd;
+  try { path = require("fs").realpathSync(cwd); } catch {}
+  const parts = path.split("/").filter(Boolean);
+  for (let i = 0; i + 3 < parts.length; i++) {
+    if (parts[i] === "floors" && parts[i + 2] === "wt") return parts[i + 3];
+  }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const m = parts[i].match(/^(.+?)-oracle(-wt-.*)?$/);
+    if (m) return m[1];
+  }
+  return undefined;
 }
 
 async function currentTmuxSessionName(): Promise<string | undefined> {
