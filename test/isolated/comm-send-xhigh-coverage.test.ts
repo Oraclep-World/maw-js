@@ -50,7 +50,7 @@ describe("resolveMyName tmux fallback coverage", () => {
     insideTmux();
     childProcess.execSync = (() => "  \n") as typeof childProcess.execSync;
 
-    expect(resolveMyName({ node: "config-node" } as any)).toBe("config-node");
+    expect(resolveMyName({ node: "config-node" } as any, process.env, process.cwd(), () => undefined)).toBe("config-node");
   });
 
   test("does not query tmux outside a tmux pane", () => {
@@ -62,7 +62,7 @@ describe("resolveMyName tmux fallback coverage", () => {
       return "05-nari\n";
     }) as typeof childProcess.execSync;
 
-    expect(resolveMyName({ node: "actual-node" } as any)).toBe("actual-node");
+    expect(resolveMyName({ node: "actual-node" } as any, process.env, process.cwd(), () => undefined)).toBe("actual-node");
     expect(calls).toEqual([]);
   });
 
@@ -71,6 +71,6 @@ describe("resolveMyName tmux fallback coverage", () => {
     insideTmux();
     childProcess.execSync = (() => { throw new Error("tmux unavailable"); }) as typeof childProcess.execSync;
 
-    expect(resolveMyName({} as any)).toBe("cli");
+    expect(resolveMyName({} as any, process.env, process.cwd(), () => undefined)).toBe("cli");
   });
 });

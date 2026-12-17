@@ -85,6 +85,7 @@ export function resolveMyName(
   config: ReturnType<typeof loadConfig>,
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
+  ancestorCwd: () => string | undefined = claudeAncestorCwd,
 ): string {
   if (env.CLAUDE_AGENT_NAME) return env.CLAUDE_AGENT_NAME;
   // Only trust tmux when this process is actually running inside a tmux pane.
@@ -96,8 +97,30 @@ export function resolveMyName(
       if (tmuxSession) return tmuxSession.replace(/^\d+-/, "");
     } catch {}
   }
-  // No env name, no tmux (e.g. a Claude background job): use the house from the cwd.
-  return houseNameFromCwd(cwd) ?? (config.node || "cli");
+  // No env name, no tmux (e.g. a Claude background job): the session's start dir
+  // (nearest Claude ancestor's cwd) beats the shell cwd, which may cd anywhere.
+  const anc = ancestorCwd();
+  return (anc && houseNameFromCwd(anc)) || houseNameFromCwd(cwd) || (config.node || "cli");
+}
+
+/**
+ * cwd of the nearest ancestor process whose argv[0] is `claude`. Linux /proc only; any failure -> undefined.
+ * Claude Code rewrites its process title ("claude bg-spare", "claude bg-pty-host"), so argv[0] can be
+ * `claude <role>`: compare the first word, then its basename.
+ */
+function claudeAncestorCwd(): string | undefined {
+  try {
+    const fs = require("fs");
+    let pid = process.ppid;
+    for (let i = 0; i < 30 && pid > 1; i++) {
+      const argv0 = fs.readFileSync(`/proc/${pid}/cmdline`, "utf-8").split("\0")[0] ?? "";
+      if (argv0.split(" ")[0].split("/").pop() === "claude") return fs.readlinkSync(`/proc/${pid}/cwd`);
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf-8");
+      pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      if (!Number.isFinite(pid)) return undefined;
+    }
+  } catch {}
+  return undefined;
 }
 
 /** `.../floors/<team>/wt/<name>/...` -> name; else nearest `<house>-oracle[-wt-*]` segment -> house. */
