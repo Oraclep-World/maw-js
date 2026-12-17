@@ -52,3 +52,46 @@ describe("resolveMyName — nearest Claude ancestor cwd", () => {
     expect(resolveMyName(cfg, env, "/x", anc("/w/foodydev-oracle"))).toBe("explicit");
   });
 });
+
+// Real /proc chain, no injected stub. Claude Code background jobs rewrite their
+// process title to "claude bg-spare" (one argv0 field with a space inside), and
+// run commands with a shell that cd'd elsewhere. `exec -a` fakes that title; the
+// walk must stop at this fake before it reaches any real `claude` above the test.
+describe("resolveMyName — real /proc ancestor chain", () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, realpathSync } = require("fs") as typeof import("fs");
+  const { tmpdir } = require("os") as typeof import("os");
+  const { join, resolve } = require("path") as typeof import("path");
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "maw-ancestor-")));
+  const houseDir = join(root, "foodydev-oracle");
+  const shellDir = join(root, "foodyos");
+  mkdirSync(houseDir);
+  mkdirSync(shellDir);
+  const srcDir = resolve(import.meta.dir, "../src/commands/shared/comm-send");
+  const cfgDir = resolve(import.meta.dir, "../src/config");
+  const probe = join(root, "probe.ts");
+  writeFileSync(probe, `
+    import { resolveMyName } from ${JSON.stringify(srcDir)};
+    import { loadConfig } from ${JSON.stringify(cfgDir)};
+    console.log("NAME=" + resolveMyName(loadConfig()));
+  `);
+
+  // title process starts in the house dir; its child shell cd's to a non-house dir and runs the probe
+  function nameUnder(title: string): string {
+    const inner = `(cd ${shellDir} && bun ${probe})`;
+    const script = `cd ${houseDir} && exec -a ${JSON.stringify(title)} bash -c ${JSON.stringify(inner)}`;
+    const env = { ...process.env };
+    delete env.CLAUDE_AGENT_NAME;
+    delete env.TMUX;
+    const r = Bun.spawnSync(["bash", "-c", script], { env });
+    return /NAME=(.*)/.exec(r.stdout.toString())?.[1] ?? `<no output: ${r.stderr.toString()}>`;
+  }
+
+  test('argv0 "claude bg-spare" (real background-job title) -> house of its cwd', () => {
+    expect(nameUnder("claude bg-spare")).toBe("foodydev");
+  });
+
+  test('argv0 "claude" (interactive) -> house of its cwd', () => {
+    expect(nameUnder("claude")).toBe("foodydev");
+  });
+});
