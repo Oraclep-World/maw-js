@@ -16,6 +16,7 @@ import { logMessage, emitFeed } from "./comm-log-feed";
 import { buildMessageLifecycleFeedEvent, type MessageLifecycleInput } from "../../lib/message-events";
 import {
   defaultReceiverInboxWriter,
+  resolveReceiverOracle,
   type ReceiverInboxResult,
   type ReceiverInboxWriter,
 } from "./receiver-inbox";
@@ -26,6 +27,7 @@ import {
 import { checkBusyGuard, queueForDispatch } from "../../core/agent-status-guard";
 import { runPluginEventHooks } from "../../plugin/event-hooks";
 import { notifyLiveInboxReceiver } from "./live-inbox-notify";
+import { rfcHoldReason } from "./rfc-hold";
 
 /**
  * Resolve a `session:window` target to a specific pane running an agent
@@ -985,6 +987,18 @@ export async function cmdSend(
       const reason = inbox && !inbox.ok && inbox.reason ? `: ${inbox.reason}` : "";
       console.error(`\x1b[31merror\x1b[0m: --inbox requested but receiver inbox is unavailable for ${target}${reason}`);
       process.exit(1);
+    }
+    // ora101-oracle#30: rfc is about to /clear this house — a keystroke now makes
+    // it busy and aborts the clear. Same route as --inbox; falls through if the
+    // inbox write fails (a held letter must never be lost).
+    const rfcHouse = resolveReceiverOracle({ query, target, to: query, message: "", from: "" });
+    const rfcHold = rfcHouse ? rfcHoldReason(rfcHouse, Date.now()) : null;
+    if (rfcHold) {
+      const inbox = await writeReceiverInbox(target);
+      if (logQueuedInbox(inbox, target, rfcHold)) {
+        await notifyQueuedInbox(inbox, target, rfcHold);
+        return;
+      }
     }
     // Phase 2 busy guard — queue to inbox + dispatch queue if target is actively working
     const guard = await checkBusyGuard(query);
