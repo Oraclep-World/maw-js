@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { join } from "path";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
 
 const srcRoot = join(import.meta.dir, "..");
 
@@ -181,6 +183,38 @@ describe("cmdSend durable receiver inbox (#1967)", () => {
     expect(order).toEqual(["receiverInbox", "sendKeys"]);
     // MAW_TEST_MODE=1 skips the submit check, so the verdict says SENT (not SUBMITTED)
     expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ SENT → ");
+  });
+});
+
+describe("cmdSend holds a letter while rfc is about to clear the house", () => {
+  const savedRfcDir = process.env.MAW_RFC_DIR;
+  let rfcDir: string;
+  beforeEach(() => {
+    rfcDir = mkdtempSync(join(tmpdir(), "maw-rfc-"));
+    mkdirSync(join(rfcDir, "clearing"));
+    process.env.MAW_RFC_DIR = rfcDir;
+  });
+  afterEach(() => {
+    rmSync(rfcDir, { recursive: true, force: true });
+    if (savedRfcDir === undefined) delete process.env.MAW_RFC_DIR;
+    else process.env.MAW_RFC_DIR = savedRfcDir;
+  });
+
+  test("fresh clearing marker: letter goes to the inbox only, no keystrokes", async () => {
+    writeFileSync(join(rfcDir, "clearing", "oracle"), "");
+
+    await runCmd();
+
+    expect(exitCode).toBeUndefined();
+    expect(order).toEqual(["receiverInbox"]);
+    expect(stripAnsi(logs.join("\n"))).toContain("held: oracle is being cleared by rfc");
+    expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ QUEUED → ");
+    expect(logMessageCalls).toContainEqual(["sender", "oracle", "[test-node:sender] hello", "inbox"]);
+  });
+
+  test("no clearing marker: normal delivery", async () => {
+    await runCmd();
+    expect(order).toEqual(["receiverInbox", "sendKeys"]);
   });
 });
 
