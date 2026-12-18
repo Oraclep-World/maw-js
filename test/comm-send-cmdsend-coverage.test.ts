@@ -432,14 +432,14 @@ describe("cmdSend — delivery branch coverage", () => {
   });
 
   test("local delivery signs, sends, logs, hooks, captures last line, and emits feed", async () => {
-    captureResponses = ["accepted"];
+    captureResponses = ["", "accepted"]; // 1st = pre-send input-box read (#31)
     await runCmd(() => cmdSend("local:session:oracle", "hello"));
 
     expect(exitCode).toBeUndefined();
     expect(sendKeysCalls).toEqual([{ target: "session:oracle.0", text: "[test-node:sender] hello" }]);
     expect(runHookCalls).toEqual([{ name: "after_send", payload: { to: "local:session:oracle", message: "[test-node:sender] hello" } }]);
     expect(logMessageCalls).toEqual([{ from: "sender", to: "local:session:oracle", message: "[test-node:sender] hello", route: "local" }]);
-    expect(captureCalls.map(c => c.lines)).toEqual([3]);
+    expect(captureCalls.map(c => c.lines)).toEqual([20, 3]); // pre-send input-box read, then last-line peek
     expect(emitFeedCalls[0].data.route).toBe("local");
     expect(transportEventCalls).toHaveLength(1);
     expect(transportEventCalls[0]).toMatchObject({
@@ -627,13 +627,13 @@ describe("cmdSend — delivery branch coverage", () => {
 
   test("--force bypasses pane command and idle checks", async () => {
     getPaneCommandReturn = "zsh";
-    captureResponses = ["post-send"];
+    captureResponses = ["", "post-send"]; // 1st = pre-send input-box read (#31)
 
     await runCmd(() => cmdSend("local:session:oracle", "forced", true));
 
     expect(exitCode).toBeUndefined();
     expect(sendKeysCalls).toEqual([{ target: "session:oracle.0", text: "[test-node:sender] forced" }]);
-    expect(captureCalls.map(c => c.lines)).toEqual([3]);
+    expect(captureCalls.map(c => c.lines)).toEqual([20, 3]); // pre-send input-box read, then last-line peek
   });
 
   test("default delivery does not idle-guard busy panes", async () => {
