@@ -28,6 +28,7 @@ import { checkBusyGuard, queueForDispatch } from "../../core/agent-status-guard"
 import { runPluginEventHooks } from "../../plugin/event-hooks";
 import { notifyLiveInboxReceiver } from "./live-inbox-notify";
 import { rfcHoldReason } from "./rfc-hold";
+import { typedBoxHoldReason, TYPED_BOX_CAPTURE_LINES } from "./typed-box-hold";
 
 /**
  * Resolve a `session:window` target to a specific pane running an agent
@@ -489,6 +490,8 @@ export interface CmdSendOptions {
   from?: string;
   currentSession?: string;
   receiverInbox?: ReceiverInboxWriter | false;
+  /** @internal — test seam for the pre-send input-box read (ora101-oracle#31). Default: sdk `capture` (with `-e`). */
+  captureFn?: (target: string, lines: number, host?: string) => Promise<string>;
   /**
    * #1907 — opt out of post-send verify-submit retry. Default behaviour
    * (when this is undefined or false) is to peek the target pane after
@@ -997,6 +1000,23 @@ export async function cmdSend(
       const inbox = await writeReceiverInbox(target);
       if (logQueuedInbox(inbox, target, rfcHold)) {
         await notifyQueuedInbox(inbox, target, rfcHold);
+        return;
+      }
+    }
+    // ora101-oracle#31: someone has typed text in the target's input box — a
+    // keystroke now merges the letter into it. Same inbox-only route; any
+    // capture error or failed inbox write falls through to normal delivery.
+    let typedHold: string | null = null;
+    try {
+      typedHold = typedBoxHoldReason(
+        rfcHouse || query,
+        await (opts.captureFn ?? capture)(target, TYPED_BOX_CAPTURE_LINES),
+      );
+    } catch { /* fail open */ }
+    if (typedHold) {
+      const inbox = await writeReceiverInbox(target);
+      if (logQueuedInbox(inbox, target, typedHold)) {
+        await notifyQueuedInbox(inbox, target, typedHold);
         return;
       }
     }
