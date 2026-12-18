@@ -23,8 +23,13 @@ import { WAKE_INBOX_PROMPT_HEAD, WAKE_INBOX_PROMPT_TAIL } from "./wake-inbox-dra
 /** How many pane lines to read: the input box + a multi-line statusline under it. */
 export const TYPED_BOX_CAPTURE_LINES = 20;
 
-/** Same shape formatSignedMessage (comm-send.ts) treats as "already signed": `[node:agent]`. */
-const MAW_SIGNATURE_RE = /^\[[^\]\s:]+:[^\]]+\](?:\s|$)/;
+/**
+ * The real `[node:agent]` signature (formatSignedMessage in comm-send.ts writes it): both
+ * names start with a letter and have no spaces, and the bracket is followed by whitespace
+ * or the end. Tighter than formatSignedMessage's own "already signed" test on purpose —
+ * a person's "[10:30] meeting" or "[note: check] …" must still count as typing.
+ */
+const MAW_SIGNATURE_RE = /^\[[A-Za-z][\w.-]*:[A-Za-z][\w.-]*\](?:\s|$)/;
 
 /**
  * True when `text` is the wake-inbox prompt, possibly cut off where the row ends

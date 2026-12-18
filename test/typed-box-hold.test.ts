@@ -62,6 +62,18 @@ describe("typedBoxHoldReason (ora101-oracle#31)", () => {
       expect(typedBoxHoldReason("rfc", pane("❯\u00a0[main:herdr-02-tinky] 💬 DISCUSS new case"))).toBeNull();
     });
 
+    test("the real signatures followed by text → null", () => {
+      for (const sig of ["[main:tinky]", "[main:herdr-02-tinky]", "[main:Ferris]", "[main:rfc-watch]", "[main:ora101]"]) {
+        expect(typedBoxHoldReason("rfc", pane(`❯\u00a0${sig} 🔨 DO something`))).toBeNull();
+      }
+    });
+
+    test("a person's bracket that only looks like a signature → held (aegis FIX on 2af684ea)", () => {
+      for (const text of ["[10:30] meeting", "[note: check] x", "[a:b]x", "[main:tinky", "[:x] y", "[a b:c] d"]) {
+        expect(typedBoxHoldReason("rfc", pane(`❯\u00a0${text}`))).not.toBeNull();
+      }
+    });
+
     test("human text → held", () => {
       expect(typedBoxHoldReason("rfc", pane("❯\u00a0// เพราะเดี๋ยวเขาก็ส่งตาม"))).toContain("held: rfc's input box has typed text");
     });
