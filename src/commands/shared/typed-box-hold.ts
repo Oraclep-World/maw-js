@@ -8,14 +8,34 @@
  * so the capture handed in here MUST carry escape codes (`capture-pane -e`,
  * which Tmux.capture does).
  *
+ * Text in the box is not always a person (ferris FIX, measured on live panes): maw's own
+ * wake-inbox prompt sits unsent in some boxes, and a maw letter whose submit failed stays
+ * there too. Neither is "someone typing" — holding on them would leave those houses with
+ * nobody to wake them. They return null.
+ *
  * FAIL OPEN: no input line (null), empty box, dim-only box → null = deliver as
  * before. A letter held with nobody to wake is worse than a merged line.
  */
 
 import { agentInputLineText } from "../../core/transport/tmux-class";
+import { WAKE_INBOX_PROMPT_HEAD, WAKE_INBOX_PROMPT_TAIL } from "./wake-inbox-drain";
 
 /** How many pane lines to read: the input box + a multi-line statusline under it. */
 export const TYPED_BOX_CAPTURE_LINES = 20;
+
+/** Same shape formatSignedMessage (comm-send.ts) treats as "already signed": `[node:agent]`. */
+const MAW_SIGNATURE_RE = /^\[[^\]\s:]+:[^\]]+\](?:\s|$)/;
+
+/**
+ * True when `text` is the wake-inbox prompt, possibly cut off where the row ends
+ * (the input line is one terminal row; a longer prompt wraps below it). The number must be
+ * there, so a human's "You have " alone is not mistaken for it.
+ */
+function isWakeInboxPrompt(text: string): boolean {
+  if (!text.startsWith(WAKE_INBOX_PROMPT_HEAD)) return false;
+  const m = text.slice(WAKE_INBOX_PROMPT_HEAD.length).match(/^(\d+)([\s\S]*)$/);
+  return m !== null && WAKE_INBOX_PROMPT_TAIL.startsWith(m[2]);
+}
 
 /** Why a letter to `house` must be held, or null to deliver normally. */
 export function typedBoxHoldReason(house: string, paneContent: string): string | null {
@@ -25,6 +45,8 @@ export function typedBoxHoldReason(house: string, paneContent: string): string |
   } catch {
     return null;
   }
-  if (!text || !text.trim()) return null;
+  const typed = text?.trim();
+  if (!typed) return null;
+  if (isWakeInboxPrompt(typed) || MAW_SIGNATURE_RE.test(typed)) return null; // maw wrote it, not a person
   return `held: ${house}'s input box has typed text (someone is typing) — letter is in its ψ/inbox`;
 }
