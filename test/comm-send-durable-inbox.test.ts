@@ -191,7 +191,7 @@ describe("cmdSend holds a letter while rfc is about to clear the house", () => {
   let rfcDir: string;
   beforeEach(() => {
     rfcDir = mkdtempSync(join(tmpdir(), "maw-rfc-"));
-    mkdirSync(join(rfcDir, "ready"));
+    mkdirSync(join(rfcDir, "clearing"));
     process.env.MAW_RFC_DIR = rfcDir;
   });
   afterEach(() => {
@@ -200,9 +200,8 @@ describe("cmdSend holds a letter while rfc is about to clear the house", () => {
     else process.env.MAW_RFC_DIR = savedRfcDir;
   });
 
-  test("fresh ready flag: letter goes to the inbox only, no keystrokes", async () => {
-    writeFileSync(join(rfcDir, "ready", "oracle"), "2026-12-18 12:00:00\tabc123\ttopic\n");
-    writeFileSync(join(rfcDir, "clear-log.tsv"), "");
+  test("fresh clearing marker: letter goes to the inbox only, no keystrokes", async () => {
+    writeFileSync(join(rfcDir, "clearing", "oracle"), "");
 
     await runCmd();
 
@@ -213,7 +212,7 @@ describe("cmdSend holds a letter while rfc is about to clear the house", () => {
     expect(logMessageCalls).toContainEqual(["sender", "oracle", "[test-node:sender] hello", "inbox"]);
   });
 
-  test("no ready flag: normal delivery", async () => {
+  test("no clearing marker: normal delivery", async () => {
     await runCmd();
     expect(order).toEqual(["receiverInbox", "sendKeys"]);
   });
