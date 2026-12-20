@@ -126,7 +126,9 @@ function writer(input: any) {
   });
 }
 
-async function send(sender: string, to: string, extra: Record<string, unknown> = {}) {
+// These tests cover the typed path, so they force it with `wake: true`;
+// pass `wake: false` to test the label rule.
+async function send(sender: string, to: string, extra: Record<string, unknown> = {}, message = SECRET) {
   process.env.CLAUDE_AGENT_NAME = sender;
   console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
   console.error = (...args: unknown[]) => { errs.push(args.map(String).join(" ")); };
@@ -137,7 +139,7 @@ async function send(sender: string, to: string, extra: Record<string, unknown> =
     throw new Error(`__exit__:${exitCode}`);
   };
   try {
-    await cmdSend(to, SECRET, false, { noVerifySubmit: true, receiverInbox: writer, ...extra });
+    await cmdSend(to, message, false, { noVerifySubmit: true, receiverInbox: writer, wake: true, ...extra });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!message.startsWith("__exit__")) throw error;
@@ -231,6 +233,23 @@ describe("team private letters", () => {
     expect(gitStatus(repos.outsider!)).toBe("");
     expect(listPrivate("outsider").length).toBe(1);
     expect(typed.length).toBe(0);
+  });
+
+  test("private → outside, unlabelled: private file, nothing typed, nothing in repo", async () => {
+    await send("epsilon", "outsider", { wake: false });
+    expect(gitStatus(repos.outsider!)).toBe("");
+    expect(listPrivate("outsider").length).toBe(1);
+    expect(typed.length).toBe(0);
+    expect(logs.join("\n")).not.toContain(SECRET);
+    expect(logs.join("\n")).toContain("no wake label");
+  });
+
+  test("private → outside, 🔨 label: pointer typed, body never", async () => {
+    await send("epsilon", "outsider", { wake: false }, `🔨 DO ${SECRET}`);
+    expect(listPrivate("outsider").length).toBe(1);
+    expect(typed.length).toBe(1);
+    expect(typed[0]).toContain("private letter");
+    expect(typed[0]).not.toContain(SECRET);
   });
 
   test("--from cannot talk a private house out of the rule", async () => {

@@ -497,6 +497,7 @@ describe("cmdSend — delivery branch coverage", () => {
     const inboxCalls: any[] = [];
 
     await runCmd(() => cmdSend("local:session:oracle", "hello", false, {
+      wake: true,
       receiverInbox: (input) => {
         inboxCalls.push(input);
         return {
@@ -689,7 +690,7 @@ describe("cmdSend — delivery branch coverage", () => {
     resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
     curlFetchHandler = () => ({ ok: true, status: 200, data: { ok: true, target: "remote-session:oracle.0", lastLine: "remote ack" } });
 
-    await runCmd(() => cmdSend("remote:session:oracle", "ping"));
+    await runCmd(() => cmdSend("remote:session:oracle", "ping", false, { wake: true }));
 
     expect(exitCode).toBeUndefined();
     expect(curlFetchCalls).toHaveLength(1);
@@ -729,12 +730,39 @@ describe("cmdSend — delivery branch coverage", () => {
   test("peer delivery uses explicit sender override for message body and v3 from-signing", async () => {
     resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
 
-    await runCmd(() => cmdSend("remote:session:oracle", "ping", false, { from: "alpha:volt-oracle" }));
+    await runCmd(() => cmdSend("remote:session:oracle", "ping", false, { from: "alpha:outsider-oracle", wake: true }));
 
     expect(exitCode).toBeUndefined();
-    expect(curlFetchCalls[0].options.from).toBe("volt-oracle:alpha");
-    expect(JSON.parse(curlFetchCalls[0].options.body)).toEqual({ target: "oracle", text: "[alpha:volt-oracle] ping" });
-    expect(emitFeedCalls[0].data.from).toBe("alpha:volt-oracle");
+    expect(curlFetchCalls[0].options.from).toBe("outsider-oracle:alpha");
+    expect(JSON.parse(curlFetchCalls[0].options.body)).toEqual({ target: "oracle", text: "[alpha:outsider-oracle] ping" });
+    expect(emitFeedCalls[0].data.from).toBe("alpha:outsider-oracle");
+  });
+
+  test("peer delivery of an unlabelled letter asks the remote node for inbox only", async () => {
+    resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
+    curlFetchHandler = () => ({ ok: true, status: 200, data: { ok: true, state: "queued", target: "oracle" } });
+
+    await runCmd(() => cmdSend("remote:session:oracle", "ping"));
+
+    expect(JSON.parse(curlFetchCalls[0].options.body)).toMatchObject({ inbox: true });
+    expect(logs.join("\n")).toContain("no wake label");
+  });
+
+  test("peer delivery of a labelled letter is typed on the remote node", async () => {
+    resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
+
+    await runCmd(() => cmdSend("remote:session:oracle", "🔨 DO ping"));
+
+    expect(JSON.parse(curlFetchCalls[0].options.body).inbox).toBeUndefined();
+  });
+
+  test("discovery fallback of an unlabelled letter asks for inbox only", async () => {
+    resolveTargetReturn = null;
+    findPeerUrl = "http://discovered:3456";
+
+    await runCmd(() => cmdSend("path/target", "hello"));
+
+    expect(JSON.parse(curlFetchCalls[0].options.body)).toMatchObject({ inbox: true });
   });
 
   test("peer delivery failures emit a failed lifecycle event and exit", async () => {
@@ -755,7 +783,7 @@ describe("cmdSend — delivery branch coverage", () => {
     findPeerUrl = "http://discovered:3456";
     curlFetchHandler = () => ({ ok: true, status: 200, data: { ok: true, target: "found:0", lastLine: "found ack" } });
 
-    await runCmd(() => cmdSend("path/target", "hello"));
+    await runCmd(() => cmdSend("path/target", "hello", false, { wake: true }));
 
     expect(exitCode).toBeUndefined();
     expect(curlFetchCalls[0].url).toBe("http://discovered:3456/api/send");

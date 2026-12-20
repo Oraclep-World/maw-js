@@ -13,15 +13,16 @@ function printCommUsage(cmd: "hey" | "send" | "notify", write: (line: string) =>
     write("  Pairs with `maw hey` (urgent, pane-injecting) and `maw broadcast` (fleet-wide).");
     return;
   }
-  write(`usage: maw ${cmd} [--from <node:oracle>] <target> <message> [--inbox] [--force deprecated] [--approve] [--trust] [--no-verify-submit]`);
+  write(`usage: maw ${cmd} [--from <node:oracle>] <target> <message> [--inbox] [--wake] [--force deprecated] [--approve] [--trust] [--no-verify-submit]`);
   if (cmd === "send") {
     write("  note: top-level `maw send` is an alias of `maw hey` (#1388 / #1915) — both pane-inject");
     write("        with a signed identity envelope and a trailing Enter. For raw text (no envelope,");
     write("        no Enter), use `maw send-text`.");
   }
-  write("  default: write receiver inbox and inject into the target pane");
   write("  --from <node:oracle>: explicit sender for SSH relays; env fallback: MAW_SENDER");
   write("  --inbox: write receiver inbox only; skip pane injection");
+  write("  --wake:  type into the pane even without a wake label");
+  write("  default: typed only when the letter starts with 🔨/💬/🔔 or done/PASS/FIX/ended; else inbox only");
   write("  --no-verify-submit: skip the post-send Enter-retry probe (#1907). Saves ~800ms per call; only set for tight loops.");
   write("  --force: deprecated compatibility alias; delivery is already forced by default");
   write("  target forms:");
@@ -62,6 +63,7 @@ export async function routeComm(cmd: string, args: string[]): Promise<boolean> {
     const rest = args.slice(1);
     let force = false;
     let inboxOnly = isNotify;  // #1882 — notify always inbox-only
+    let wake = false;
     // #842 Sub-C — `--approve` bypasses the cross-scope ACL queue gate.
     // Operator-explicit opt-in for THIS message; mirrors the consent
     // `--pin` escape hatch already wired in #644. Optional `--trust`
@@ -80,6 +82,7 @@ export async function routeComm(cmd: string, args: string[]): Promise<boolean> {
       const arg = rest[i];
       if (arg === "--force") { force = true; continue; }
       if (arg === "--inbox") { inboxOnly = true; continue; }
+      if (arg === "--wake") { wake = true; continue; }
       if (arg === "--approve") { approve = true; continue; }
       if (arg === "--trust") { trust = true; continue; }
       if (arg === "--no-verify-submit") { noVerifySubmit = true; continue; }
@@ -162,7 +165,7 @@ export async function routeComm(cmd: string, args: string[]): Promise<boolean> {
         console.error("\x1b[90mnote: --force is deprecated; maw hey delivers by default. Use --inbox to queue without pane injection.\x1b[0m");
       }
     }
-    await cmdSend(target, messageText, force, { approve, trust, inboxOnly, ...(noVerifySubmit ? { noVerifySubmit } : {}), ...(from ? { from } : {}) });
+    await cmdSend(target, messageText, force, { approve, trust, inboxOnly, ...(wake && !isNotify ? { wake } : {}), ...(noVerifySubmit ? { noVerifySubmit } : {}), ...(from ? { from } : {}) });
     return true;
   }
   return false;
