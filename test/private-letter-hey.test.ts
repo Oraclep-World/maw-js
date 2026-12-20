@@ -211,6 +211,17 @@ describe("ora101-oracle#34 team private letters", () => {
     expect(JSON.stringify(logMessageCalls)).not.toContain(SECRET);
     expect(JSON.stringify(emitFeedCalls)).not.toContain(SECRET);
     expect(logs.join("\n")).not.toContain(SECRET);
+    // no body word anywhere visible: pane, pointer, log, feed, filename
+    for (const word of ["body-secret", "BODY-SECRET", "loan", "papers", "4711"]) {
+      expect(files[0]!.toLowerCase()).not.toContain(word.toLowerCase());
+      expect(typed.join("\n").toLowerCase()).not.toContain(word.toLowerCase());
+      expect(JSON.stringify(logMessageCalls).toLowerCase()).not.toContain(word.toLowerCase());
+      expect(JSON.stringify(emitFeedCalls).toLowerCase()).not.toContain(word.toLowerCase());
+      expect(logs.join("\n").toLowerCase()).not.toContain(word.toLowerCase());
+    }
+    expect(files[0]).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}_test-node-homemate_to-kestrel_[0-9a-f]{8}\.md$/);
+    const header = readFileSync(path, "utf-8").split("\n---\n")[0]!;
+    expect(header.toLowerCase()).not.toContain("secret");
   });
 
   test("private → outside with --inbox: private file, nothing typed, nothing in repo", async () => {

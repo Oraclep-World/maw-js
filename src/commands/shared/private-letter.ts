@@ -14,6 +14,7 @@
  */
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { randomBytes } from "crypto";
 import { join } from "path";
 import type { ReceiverInboxResult } from "./receiver-inbox";
 
@@ -120,26 +121,24 @@ function safeSegment(value: string): string {
   return value.trim().replace(/[^a-zA-Z0-9_.-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 64) || "unknown";
 }
 
-function slugifyBody(body: string): string {
-  return safeSegment(body.split(/\s+/).slice(0, 6).join("-").toLowerCase()).slice(0, 48);
-}
-
 export interface PrivateLetterInput {
   receiver: string;
   from: string;
   message: string;
 }
 
-/** Same filename + frontmatter format as receiver-inbox.ts, written under the private root. */
+/** Same frontmatter as receiver-inbox.ts; filename = date_time_sender_to-receiver_<random id>, never body text. */
 export function persistPrivateLetter(
   input: PrivateLetterInput,
-  deps: { root?: string; now?: () => Date } = {},
+  deps: { root?: string; now?: () => Date; randomId?: () => string } = {},
 ): ReceiverInboxResult {
   const oracle = safeSegment(privateNameKey(input.receiver) || "unknown");
   const root = deps.root ?? defaultPrivateInboxRoot();
   const inboxDir = join(root, oracle);
   const timestamp = (deps.now?.() ?? new Date()).toISOString();
-  const base = `${timestamp.slice(0, 10)}_${timestamp.slice(11, 16).replace(":", "-")}_${safeSegment(input.from)}_${slugifyBody(input.message)}.md`;
+  // No text from the body: this name is shown in the pane, log and feed.
+  const id = (deps.randomId ?? (() => randomBytes(4).toString("hex")))();
+  const base = `${timestamp.slice(0, 10)}_${timestamp.slice(11, 16).replace(":", "-")}_${safeSegment(input.from)}_to-${oracle}_${safeSegment(id)}.md`;
   const body = ["---", `from: ${input.from}`, `to: ${oracle}`, `timestamp: ${timestamp}`, "read: false", "private: true", "---", "", input.message, ""].join("\n");
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });

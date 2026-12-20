@@ -32,9 +32,18 @@ describe("readPrivateMembers", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toContain("cannot read");
   });
-  test("real file on this machine parses (if present)", () => {
-    const r = readPrivateMembers();
-    if (r.ok) expect(r.members.has("homemate")).toBe(true);
+  test("default path honours MAW_PRIVATE_TEAM_YAML (no host file used)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "privyaml-"));
+    const prev = process.env.MAW_PRIVATE_TEAM_YAML;
+    try {
+      writeFileSync(join(dir, "p.yaml"), "members: [homemate]\n");
+      process.env.MAW_PRIVATE_TEAM_YAML = join(dir, "p.yaml");
+      const r = readPrivateMembers();
+      expect(r.ok && r.members.has("homemate")).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.MAW_PRIVATE_TEAM_YAML; else process.env.MAW_PRIVATE_TEAM_YAML = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -57,12 +66,12 @@ describe("persistPrivateLetter", () => {
     const root = mkdtempSync(join(tmpdir(), "priv-"));
     try {
       const now = () => new Date("2026-12-20T13:37:00Z");
-      const a = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now });
-      const b = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now });
+      const a = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now, randomId: () => "abc123" });
+      const b = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now, randomId: () => "abc123" });
       expect(a.ok && b.ok).toBe(true);
       if (!a.ok || !b.ok) return;
-      expect(a.filename).toBe("2026-12-20_13-37_main-homemate_hi-there.md");
-      expect(b.filename).toBe("2026-12-20_13-37_main-homemate_hi-there-2.md");
+      expect(a.filename).toBe("2026-12-20_13-37_main-homemate_to-kestrel_abc123.md");
+      expect(b.filename).toBe("2026-12-20_13-37_main-homemate_to-kestrel_abc123-2.md");
       expect(statSync(a.path).mode & 0o777).toBe(0o600);
       expect(statSync(a.inboxDir).mode & 0o777).toBe(0o700);
       expect(statSync(root).mode & 0o777).toBe(0o700);
