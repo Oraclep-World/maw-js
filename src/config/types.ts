@@ -182,6 +182,11 @@ export interface MawConfig {
    * pane line. Env MAW_PRIVATE_TEAM_YAML wins. Absent = feature off.
    */
   privateTeam?: { yaml?: string };
+  /**
+   * Resting houses: path to a file with one house name per line (# comments).
+   * `maw hey` does not auto-wake a listed house. Env MAW_RESTING_FILE wins. Absent = off.
+   */
+  rest?: { file?: string };
   /** Named peers with URLs */
   namedPeers?: PeerConfig[];
   /** Agent → node mapping (e.g. { "homekeeper": "mba", "neo": "white" }) */

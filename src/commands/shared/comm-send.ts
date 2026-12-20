@@ -31,6 +31,7 @@ import { decidePrivateRoute, formatPrivatePointer, persistPrivateLetter, private
 import { rfcHoldReason } from "./rfc-hold";
 import { typedBoxHoldReason, TYPED_BOX_CAPTURE_LINES } from "./typed-box-hold";
 import { decideInboxOnly, FYI_INBOX_REASON } from "./wake-label";
+import { heyWakeSkipReason, restingFilePath } from "./resting";
 
 /**
  * Resolve a `session:window` target to a specific pane running an agent
@@ -700,6 +701,14 @@ export async function cmdSend(
   let sessions = await listSessions();
   const currentSession = opts.currentSession?.trim() || await currentTmuxSessionName();
   let bareResolution = await resolveBareLocalTarget(query, config, sessions, currentSession);
+  // Decided before the auto-wake below: an inbox-only letter, or a letter to a
+  // resting house, must not wake a house that is not live (--wake overrides).
+  const delivery = decideInboxOnly(message, opts);
+  const wakeSkipReason = (house: string) => heyWakeSkipReason(house, {
+    wake: opts.wake,
+    inboxOnly: delivery.inboxOnly,
+    restingFile: restingFilePath(process.env, config),
+  });
 
   // --- #736 Phase 1.2 + #791: auto-wake fleet-known targets (parity with maw view) ---
   // Mirrors view/impl.ts:107 — if the user's hey target is fleet-known but
@@ -751,7 +760,10 @@ export async function cmdSend(
           isCanonicalTarget: false,
           manifest: enriched,
         });
-        if (decision.wake) {
+        const skip = decision.wake ? wakeSkipReason(bareAgent) : null;
+        if (skip) {
+          console.log(`\x1b[90m  ⤷ ${skip}\x1b[0m`);
+        } else if (decision.wake) {
           console.log(`\x1b[36m⚡\x1b[0m '${bareAgent}' is fleet-known — auto-wake`);
           const { cmdWake } = await import("./wake-cmd");
           await cmdWake(bareAgent, {});
@@ -790,7 +802,10 @@ export async function cmdSend(
           isFleetKnown: true, // peer-configured target — treat as fleet-known
           isCanonicalTarget: false,
         });
-        if (decision.wake) {
+        const skip = decision.wake ? wakeSkipReason(bareAgent) : null;
+        if (skip) {
+          console.log(`\x1b[90m  ⤷ ${skip}\x1b[0m`);
+        } else if (decision.wake) {
           const wakeRes = await curlFetch(`${peer.url}/api/wake`, {
             method: "POST",
             body: JSON.stringify({ target: bareAgent }),
@@ -915,8 +930,6 @@ export async function cmdSend(
   }
 
   const senderName = senderIdentity.senderName;
-  // Label decided on the letter as written, before signing or a private pointer.
-  const delivery = decideInboxOnly(message, opts);
   let outboundMessage = formatSignedMessage(message, { node: senderIdentity.node }, senderName);
   // team private → outside house. Write the letter outside every
   // repo first; from here on the pane, logs and feed carry only a pointer line.

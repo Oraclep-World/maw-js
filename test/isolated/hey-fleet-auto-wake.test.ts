@@ -281,3 +281,73 @@ describe("cmdSend — fleet auto-wake (#736 Phase 1.2)", () => {
     expect(cmdWakeCalls.length).toBe(1);
   });
 });
+
+describe("cmdSend — no auto-wake for inbox-only letters or resting houses", () => {
+  const { mkdtempSync, writeFileSync, rmSync } = require("fs") as typeof import("fs");
+  const { tmpdir } = require("os") as typeof import("os");
+  let dir: string;
+  let inboxCalls: unknown[];
+  const savedResting = process.env.MAW_RESTING_FILE;
+  const receiverInbox = async (input: unknown) => {
+    inboxCalls.push(input);
+    return { ok: true as const, oracle: "alpha", inboxDir: join(dir, "inbox"), path: join(dir, "inbox", "m.md"), filename: "m.md" };
+  };
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "maw-resting-"));
+    inboxCalls = [];
+    process.env.MAW_RESTING_FILE = join(dir, "resting.txt");
+    writeFileSync(process.env.MAW_RESTING_FILE, "# who rests\n  ALPHA-oracle  # comment\n");
+    fleetKnown.add("alpha");
+    fleetKnown.add("beta");
+    listSessionsReturn = [];
+    listSessionsAfterWake = [{ name: "alpha-session", windows: [{ index: 0, name: "alpha-oracle", active: true }] }];
+    resolveTargetReturn = { type: "error", target: "alpha", detail: "not live", hint: "" } as any;
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    process.env.MAW_RESTING_FILE = savedResting;
+  });
+  const send = (to: string, msg: string, opts: Record<string, unknown> = {}) =>
+    run(async () => (await getCmdSendModule()).cmdSend(to, msg, false, { receiverInbox, noVerifySubmit: true, ...opts }));
+
+  test("--inbox to a fleet-known not-live house: no wake, inbox written", async () => {
+    await send("test-node:beta", "hello", { inboxOnly: true });
+    expect(cmdWakeCalls.length).toBe(0);
+    expect(inboxCalls.length).toBe(1);
+    expect(sendKeysCalls.length).toBe(0);
+  });
+
+  test("📄 letter to a fleet-known not-live house: no wake, inbox written", async () => {
+    await send("test-node:beta", "📄 FYI hello");
+    expect(cmdWakeCalls.length).toBe(0);
+    expect(inboxCalls.length).toBe(1);
+  });
+
+  test("plain letter to a resting house: no wake, inbox written, one line", async () => {
+    await send("test-node:alpha", "hello");
+    expect(cmdWakeCalls.length).toBe(0);
+    expect(inboxCalls.length).toBe(1);
+    expect(sendKeysCalls.length).toBe(0);
+    expect(logs.join("\n")).toContain("alpha is resting — letter left in its inbox, not woken");
+  });
+
+  test("plain letter to a fleet-known not-live house that is NOT resting: wakes as today", async () => {
+    listSessionsAfterWake = [{ name: "beta-session", windows: [{ index: 0, name: "beta-oracle", active: true }] }];
+    resolveTargetReturn = { type: "local", target: "beta-session:beta-oracle.0" };
+    await send("test-node:beta", "hello");
+    expect(cmdWakeCalls.map(c => c.oracle)).toEqual(["beta"]);
+  });
+
+  test("--wake on a resting house: wakes", async () => {
+    resolveTargetReturn = { type: "local", target: "alpha-session:alpha-oracle.0" };
+    await send("test-node:alpha", "hello", { wake: true });
+    expect(cmdWakeCalls.map(c => c.oracle)).toEqual(["alpha"]);
+  });
+
+  test("resting file unset: feature off, wakes as today", async () => {
+    delete process.env.MAW_RESTING_FILE;
+    resolveTargetReturn = { type: "local", target: "alpha-session:alpha-oracle.0" };
+    await send("test-node:alpha", "hello");
+    expect(cmdWakeCalls.length).toBe(1);
+  });
+});
