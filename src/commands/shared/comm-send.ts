@@ -27,6 +27,7 @@ import {
 import { checkBusyGuard, queueForDispatch } from "../../core/agent-status-guard";
 import { runPluginEventHooks } from "../../plugin/event-hooks";
 import { notifyLiveInboxReceiver } from "./live-inbox-notify";
+import { decidePrivateRoute, formatPrivatePointer, persistPrivateLetter, readPrivateMembers, type PrivateMembers } from "./private-letter";
 import { rfcHoldReason } from "./rfc-hold";
 import { typedBoxHoldReason, TYPED_BOX_CAPTURE_LINES } from "./typed-box-hold";
 
@@ -490,6 +491,9 @@ export interface CmdSendOptions {
   from?: string;
   currentSession?: string;
   receiverInbox?: ReceiverInboxWriter | false;
+  /** @internal — test seams for ora101-oracle#34 (team private letters). */
+  readPrivateMembers?: () => PrivateMembers;
+  persistPrivateLetter?: typeof persistPrivateLetter;
   /** @internal — test seam for the pre-send input-box read (ora101-oracle#31). Default: sdk `capture` (with `-e`). */
   captureFn?: (target: string, lines: number, host?: string) => Promise<string>;
   /**
@@ -903,11 +907,47 @@ export async function cmdSend(
   }
 
   const senderName = senderIdentity.senderName;
-  const outboundMessage = formatSignedMessage(message, { node: senderIdentity.node }, senderName);
-  const receiverInboxWriter = opts.receiverInbox === false
+  let outboundMessage = formatSignedMessage(message, { node: senderIdentity.node }, senderName);
+  // ora101-oracle#34: team private → outside house. Write the letter outside every
+  // repo first; from here on the pane, logs and feed carry only a pointer line.
+  let privateLetter: ReceiverInboxResult | null = null;
+  {
+    let autoName: string | undefined;
+    try { autoName = resolveMyName(config); } catch { autoName = undefined; }
+    const receiver = resolveReceiverOracle({ query, to: query, message: "", from: "" }) ?? query;
+    const decision = decidePrivateRoute(
+      [senderIdentity.senderName, senderIdentity.oracle, autoName],
+      receiver,
+      (opts.readPrivateMembers ?? readPrivateMembers)(),
+    );
+    if (decision.failSafe) {
+      console.warn(`\x1b[33mwarn\x1b[0m: team private list unreadable (${decision.failSafe}) — fail safe: letter takes the private route`);
+    }
+    if (decision.private) {
+      privateLetter = (opts.persistPrivateLetter ?? persistPrivateLetter)({
+        receiver: decision.receiver,
+        from: senderIdentity.display,
+        message: outboundMessage,
+      });
+      if (!privateLetter.ok) {
+        console.error(`\x1b[31merror\x1b[0m: private letter could not be written (${privateLetter.reason}) — not sent, nothing typed`);
+        process.exit(1);
+      }
+      outboundMessage = formatPrivatePointer(senderIdentity.display, privateLetter.path);
+    }
+  }
+  const refuseRemotePrivate = (where: string): void => {
+    if (!privateLetter?.ok) return;
+    console.error(`\x1b[31merror\x1b[0m: team private letter to a house on another node (${where}) is not sent — kept at ${privateLetter.path}`);
+    process.exit(1);
+  };
+  const receiverInboxWriter = privateLetter
     ? null
-    : opts.receiverInbox ?? defaultReceiverInboxWriter();
+    : opts.receiverInbox === false
+      ? null
+      : opts.receiverInbox ?? defaultReceiverInboxWriter();
   const writeReceiverInbox = async (target?: string): Promise<ReceiverInboxResult | null> => {
+    if (privateLetter) return privateLetter;
     if (!receiverInboxWriter) return null;
     try {
       return await receiverInboxWriter({
@@ -937,7 +977,7 @@ export async function cmdSend(
       lastLine: reason,
       signed: true,
     }, config.port || 3456);
-    console.log(`\x1b[33mqueued\x1b[0m → ${inbox.oracle} ψ/inbox/${inbox.filename}: ${outboundMessage}`);
+    console.log(`\x1b[33mqueued\x1b[0m → ${inbox.oracle} ${privateLetter ? inbox.path : `ψ/inbox/${inbox.filename}`}: ${outboundMessage}`);
     console.log(`\x1b[90m  ⤷ ${reason}\x1b[0m`);
     return true;
   };
@@ -948,7 +988,7 @@ export async function cmdSend(
     if (!inbox?.ok) return;
     try { await notifyQueuedInboxInner(inbox, target, reason); } finally {
       // verdict = LAST line, even when the pane notify warns
-      console.log(`\x1b[36m✓ QUEUED\x1b[0m → ${inbox.oracle} ψ/inbox/${inbox.filename} (not typed into the pane: ${reason})`);
+      console.log(`\x1b[36m✓ QUEUED\x1b[0m → ${inbox.oracle} ${privateLetter ? inbox.path : `ψ/inbox/${inbox.filename}`} (not typed into the pane: ${reason})`);
     }
   };
   const notifyQueuedInboxInner = async (inbox: ReceiverInboxResult, target: string, reason: string): Promise<void> => {
@@ -1120,6 +1160,7 @@ export async function cmdSend(
 
   // Remote peer → federation HTTP
   if (result?.type === "peer") {
+    refuseRemotePrivate(`${result.node}`);
     const res = await curlFetch(`${result.peerUrl}/api/send`, {
       method: "POST",
       body: JSON.stringify({ target: result.target, text: outboundMessage, ...(opts.inboxOnly ? { inbox: true } : {}) }),
@@ -1194,6 +1235,7 @@ export async function cmdSend(
   // Local sessions were already checked above — if we reach here, local genuinely missed.
   const peerUrl = isBareLocalHeyTarget(query) ? null : await findPeerForTarget(query, sessions);
   if (peerUrl) {
+    refuseRemotePrivate(peerUrl);
     const res = await curlFetch(`${peerUrl}/api/send`, {
       method: "POST",
       body: JSON.stringify({ target: query, text: outboundMessage, ...(opts.inboxOnly ? { inbox: true } : {}) }),

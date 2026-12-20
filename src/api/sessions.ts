@@ -14,8 +14,9 @@ import { WakeBody, SleepBody, SendBody, PaneKeysBody, ProbeBody } from "../lib/s
 import { Tmux } from "../core/transport/tmux";
 import { pushFeedEvent } from "./feed";
 import { buildMessageLifecycleFeedEvent, type MessageLifecycleInput } from "../lib/message-events";
-import { defaultReceiverInboxWriter, type ReceiverInboxResult, type ReceiverInboxWriter } from "../commands/shared/receiver-inbox";
+import { defaultReceiverInboxWriter, resolveReceiverOracle, type ReceiverInboxResult, type ReceiverInboxWriter } from "../commands/shared/receiver-inbox";
 import { notifyLiveInboxReceiver, type LiveInboxNotifyDeps } from "../commands/shared/live-inbox-notify";
+import { decidePrivateRoute, formatPrivatePointer, persistPrivateLetter, readPrivateMembers, type PrivateMembers } from "../commands/shared/private-letter";
 export { formatInboxNotification, resolveLiveInboxNotificationTarget } from "../commands/shared/live-inbox-notify";
 import { checkBusyGuard, queueForDispatch } from "../core/agent-status-guard";
 import type { Session } from "../core/transport/ssh";
@@ -53,6 +54,9 @@ export interface SessionsApiDeps {
   cmdWake?: (target: string, opts: { noAttach: boolean; task?: string }) => Promise<unknown>;
   cmdSleepOne?: (target: string) => Promise<unknown>;
   countUnreadInbox?: LiveInboxNotifyDeps["countUnread"];
+  /** @internal — test seams for ora101-oracle#34 (team private letters). */
+  readPrivateMembers?: () => PrivateMembers;
+  persistPrivateLetter?: typeof persistPrivateLetter;
 }
 
 function defaults(deps: SessionsApiDeps) {
@@ -320,7 +324,7 @@ export function createSessionsApi(deps: SessionsApiDeps = {}) {
     try {
       const { target, text, attachments } = body;
       const inboxOnly = body.inbox === true;
-      const message = attachments?.length
+      let message = attachments?.length
         ? attachments.join("\n") + "\n" + text
         : text;
 
@@ -335,7 +339,31 @@ export function createSessionsApi(deps: SessionsApiDeps = {}) {
       } catch (error) {
         localListError = error;
       }
+      // ora101-oracle#34: signed sender in team private → house outside it: the letter
+      // goes outside every repo; the pane, feed and inbox get only a pointer line.
+      let privateLetter: ReceiverInboxResult | null = null;
+      {
+        const decision = decidePrivateRoute(
+          [messageFrom],
+          resolveReceiverOracle({ query: target, to: target, message: "", from: "" }) ?? target,
+          (deps.readPrivateMembers ?? readPrivateMembers)(),
+        );
+        if (decision.failSafe) console.warn(`warn: team private list unreadable (${decision.failSafe}) — fail safe: private route`);
+        if (decision.private) {
+          privateLetter = (deps.persistPrivateLetter ?? persistPrivateLetter)({ receiver: decision.receiver, from: messageFrom, message });
+          if (!privateLetter.ok) {
+            set.status = 500;
+            return { ok: false, error: `private letter could not be written: ${privateLetter.reason}`, target };
+          }
+          message = formatPrivatePointer(messageFrom, privateLetter.path);
+        }
+      }
+      const refuseRemotePrivate = () => {
+        set.status = 403;
+        return { ok: false, error: "team private letter to a house on another node is not forwarded", target };
+      };
       const writeInboundInbox = async (tmuxTarget?: string): Promise<ReceiverInboxResult | null> => {
+        if (privateLetter) return privateLetter;
         if (!d.writeReceiverInbox) return null;
         try {
           return await d.writeReceiverInbox({
@@ -506,6 +534,7 @@ export function createSessionsApi(deps: SessionsApiDeps = {}) {
 
       // Remote peer → federation HTTP
       if (resolved?.type === "peer") {
+        if (privateLetter) return refuseRemotePrivate();
         const res = await d.curlFetch(`${resolved.peerUrl}/api/send`, {
           method: "POST",
           body: JSON.stringify({ target: resolved.target, text: message, ...(inboxOnly ? { inbox: true } : {}) }),
@@ -556,6 +585,7 @@ export function createSessionsApi(deps: SessionsApiDeps = {}) {
       // Fallback: async peer discovery
       const peerUrl = await d.findPeerForTarget(target, local);
       if (peerUrl) {
+        if (privateLetter) return refuseRemotePrivate();
         const send = await d.sendKeysToPeerDetailed(peerUrl, target, message, { inbox: inboxOnly });
         emitLifecycle({
           direction: "forwarded",

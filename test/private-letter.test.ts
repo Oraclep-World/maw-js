@@ -1,0 +1,84 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from "fs";
+import { join } from "path";
+import { tmpdir } from "os";
+import {
+  decidePrivateRoute, formatPrivatePointer, parsePrivateMembers, persistPrivateLetter, privateNameKey, readPrivateMembers,
+} from "../src/commands/shared/private-letter";
+
+describe("parsePrivateMembers", () => {
+  test("flow list (the real file shape)", () => {
+    const r = parsePrivateMembers("name: private\nlead: sommai  # x\nmembers: [sommai, mobi, newhouse, prklada, homemate]\nroles:\n  sommai: head\n");
+    expect(r.ok && [...r.members].sort()).toEqual(["homemate", "mobi", "newhouse", "prklada", "sommai"]);
+  });
+  test("block list + quotes + comment", () => {
+    const r = parsePrivateMembers("members:   # who\n  - 'sommai'\n  - mobi-oracle\n\nroles: x\n");
+    expect(r.ok && [...r.members].sort()).toEqual(["mobi", "sommai"]);
+  });
+  test("indented members (under roles) is not the top-level key", () => {
+    expect(parsePrivateMembers("roles:\n  members: [a]\n").ok).toBe(false);
+  });
+  test("garbage / empty / unclosed", () => {
+    expect(parsePrivateMembers("\u0000\u0001 nonsense").ok).toBe(false);
+    expect(parsePrivateMembers("members: []\n").ok).toBe(false);
+    expect(parsePrivateMembers("members: [a, b\n").ok).toBe(false);
+    expect(parsePrivateMembers("members: sommai\n").ok).toBe(false);
+  });
+});
+
+describe("readPrivateMembers", () => {
+  test("missing file → not ok with reason", () => {
+    const r = readPrivateMembers("/nonexistent/private.yaml");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toContain("cannot read");
+  });
+  test("real file on this machine parses (if present)", () => {
+    const r = readPrivateMembers();
+    if (r.ok) expect(r.members.has("homemate")).toBe(true);
+  });
+});
+
+describe("decidePrivateRoute", () => {
+  const m = parsePrivateMembers("members: [sommai, homemate]\n");
+  test("private → outside", () => expect(decidePrivateRoute(["main:homemate"], "main:kestrel", m).private).toBe(true));
+  test("private → private unchanged", () => expect(decidePrivateRoute(["homemate"], "08-sommai-oracle", m).private).toBe(false));
+  test("outside sender unchanged", () => expect(decidePrivateRoute(["tinky"], "kestrel", m).private).toBe(false));
+  test("any sender name counts", () => expect(decidePrivateRoute(["tinky", "homemate"], "kestrel", m).private).toBe(true));
+  test("unreadable list → fail safe", () => {
+    const d = decidePrivateRoute(["tinky"], "kestrel", { ok: false, reason: "x" });
+    expect(d.private).toBe(true);
+    expect(d.failSafe).toBe("x");
+  });
+  test("name key", () => expect(privateNameKey("main:08-Homemate-oracle.0")).toBe("homemate"));
+});
+
+describe("persistPrivateLetter", () => {
+  test("700 dir, 600 file, same frontmatter, collision suffix", () => {
+    const root = mkdtempSync(join(tmpdir(), "priv-"));
+    try {
+      const now = () => new Date("2026-12-20T13:37:00Z");
+      const a = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now });
+      const b = persistPrivateLetter({ receiver: "kestrel", from: "main:homemate", message: "hi there" }, { root, now });
+      expect(a.ok && b.ok).toBe(true);
+      if (!a.ok || !b.ok) return;
+      expect(a.filename).toBe("2026-12-20_13-37_main-homemate_hi-there.md");
+      expect(b.filename).toBe("2026-12-20_13-37_main-homemate_hi-there-2.md");
+      expect(statSync(a.path).mode & 0o777).toBe(0o600);
+      expect(statSync(a.inboxDir).mode & 0o777).toBe(0o700);
+      expect(statSync(root).mode & 0o777).toBe(0o700);
+      expect(a.private).toBe(true);
+      expect(readFileSync(a.path, "utf-8")).toBe("---\nfrom: main:homemate\nto: kestrel\ntimestamp: 2026-12-20T13:37:00.000Z\nread: false\nprivate: true\n---\n\nhi there\n");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  test("pointer is one line, no body", () => {
+    const p = formatPrivatePointer("main:homemate", "/x/y.md");
+    expect(p.includes("\n")).toBe(false);
+    expect(p).toBe("[main:homemate] private letter → /x/y.md (body not shown here; read that file)");
+  });
+});
+
+import { formatInboxNotification } from "../src/commands/shared/live-inbox-notify";
+test("status-line notice for a private letter names the private path", () => {
+  expect(formatInboxNotification({ ok: true, oracle: "k", inboxDir: "/p/k", path: "/p/k/a.md", filename: "a.md", private: true }, "main:homemate", 3))
+    .toBe("📬 private letter from main:homemate — /p/k/a.md");
+});

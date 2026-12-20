@@ -1,0 +1,170 @@
+/**
+ * ora101-oracle#34 — letters from team private never land in a non-private house's repo.
+ *
+ * A house in team private that sends `maw hey <house outside private>`:
+ *   - the letter goes to ~/.oracle/private-inbox/<receiver>/ (dir 700, file 600),
+ *     outside every git repo, so no Stop-hook auto-save can commit it;
+ *   - the receiver's pane gets ONE pointer line (sender + path), never the body,
+ *     because pane text lands in the receiver's session transcript (indexed fleet-wide).
+ * private → private and every other sender: unchanged.
+ *
+ * Members are read at send time from tinky-oracle/teams/private.yaml (`members:` key).
+ * Unreadable / unparseable yaml = fail safe: every sender counts as private and no
+ * receiver does, so every letter takes the private route (no leak, loud warning).
+ */
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { homedir } from "os";
+import { join } from "path";
+import type { ReceiverInboxResult } from "./receiver-inbox";
+
+export const PRIVATE_TEAM_YAML_ENV = "MAW_PRIVATE_TEAM_YAML";
+export const PRIVATE_INBOX_ROOT_ENV = "MAW_PRIVATE_INBOX_ROOT";
+
+export function defaultPrivateTeamYamlPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env[PRIVATE_TEAM_YAML_ENV]
+    || join(homedir(), "ghq", "github.com", "Oraclep-World", "tinky-oracle", "teams", "private.yaml");
+}
+
+export function defaultPrivateInboxRoot(env: NodeJS.ProcessEnv = process.env): string {
+  return env[PRIVATE_INBOX_ROOT_ENV] || join(homedir(), ".oracle", "private-inbox");
+}
+
+export type PrivateMembers = { ok: true; members: Set<string> } | { ok: false; reason: string };
+
+/** Same key as receiver-inbox / live-inbox: drop node prefix, NN- ordinal, -oracle suffix; lowercase. */
+export function privateNameKey(raw: string | undefined | null): string {
+  let value = (raw ?? "").trim();
+  if (value.includes(":")) {
+    const parts = value.split(":").filter(Boolean);
+    value = parts.length >= 3 ? parts[2]! : parts[1] ?? parts[0] ?? "";
+  }
+  return value
+    .replace(/\.[0-9]+$/, "")
+    .replace(/^.*\//, "")
+    .replace(/^\d+-/, "")
+    .replace(/-oracle$/i, "")
+    .toLowerCase();
+}
+
+function cleanItem(item: string): string {
+  return item.trim().replace(/^['"]|['"]$/g, "").trim();
+}
+
+/** Parse the top-level `members:` key — flow list `[a, b]` or block list `- a`. */
+export function parsePrivateMembers(text: string): PrivateMembers {
+  const lines = text.split(/\r?\n/);
+  const idx = lines.findIndex((l) => /^members\s*:/.test(l));
+  if (idx < 0) return { ok: false, reason: "no top-level 'members:' key" };
+  const rest = lines[idx]!.replace(/^members\s*:/, "").replace(/\s+#.*$/, "").trim();
+  let items: string[];
+  if (rest.startsWith("[")) {
+    if (!rest.endsWith("]")) return { ok: false, reason: "members: flow list not closed on one line" };
+    items = rest.slice(1, -1).split(",").map(cleanItem).filter(Boolean);
+  } else if (rest === "") {
+    items = [];
+    for (const line of lines.slice(idx + 1)) {
+      if (/^\s*(#.*)?$/.test(line)) continue;
+      const m = line.match(/^\s+-\s*(.+?)\s*(#.*)?$/);
+      if (!m) break;
+      items.push(cleanItem(m[1]!));
+    }
+  } else {
+    return { ok: false, reason: `members: unexpected value '${rest}'` };
+  }
+  const keys = items.map(privateNameKey).filter(Boolean);
+  if (keys.length === 0) return { ok: false, reason: "members: list is empty" };
+  return { ok: true, members: new Set(keys) };
+}
+
+export function readPrivateMembers(
+  path: string = defaultPrivateTeamYamlPath(),
+  read: (p: string) => string = (p) => readFileSync(p, "utf-8"),
+): PrivateMembers {
+  let text: string;
+  try {
+    text = read(path);
+  } catch (error) {
+    return { ok: false, reason: `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const parsed = parsePrivateMembers(text);
+  return parsed.ok ? parsed : { ok: false, reason: `${path}: ${parsed.reason}` };
+}
+
+export interface PrivateRouteDecision {
+  private: boolean;
+  receiver: string;
+  /** Set when the yaml could not be read and the fail-safe route was taken. */
+  failSafe?: string;
+}
+
+/**
+ * Private route when ANY of the sender names is a member (the signed name and the
+ * local auto identity are both checked, so `--from` cannot talk a private house out
+ * of the rule) and the receiver is not.
+ */
+export function decidePrivateRoute(
+  senderNames: Array<string | undefined | null>,
+  receiver: string,
+  members: PrivateMembers,
+): PrivateRouteDecision {
+  const receiverKey = privateNameKey(receiver);
+  if (!members.ok) return { private: true, receiver: receiverKey || "unknown", failSafe: members.reason };
+  const senderIsPrivate = senderNames.some((n) => {
+    const key = privateNameKey(n);
+    return key !== "" && members.members.has(key);
+  });
+  return { private: senderIsPrivate && !members.members.has(receiverKey), receiver: receiverKey };
+}
+
+function safeSegment(value: string): string {
+  return value.trim().replace(/[^a-zA-Z0-9_.-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 64) || "unknown";
+}
+
+function slugifyBody(body: string): string {
+  return safeSegment(body.split(/\s+/).slice(0, 6).join("-").toLowerCase()).slice(0, 48);
+}
+
+export interface PrivateLetterInput {
+  receiver: string;
+  from: string;
+  message: string;
+}
+
+/** Same filename + frontmatter format as receiver-inbox.ts, written under the private root. */
+export function persistPrivateLetter(
+  input: PrivateLetterInput,
+  deps: { root?: string; now?: () => Date } = {},
+): ReceiverInboxResult {
+  const oracle = safeSegment(privateNameKey(input.receiver) || "unknown");
+  const root = deps.root ?? defaultPrivateInboxRoot();
+  const inboxDir = join(root, oracle);
+  const timestamp = (deps.now?.() ?? new Date()).toISOString();
+  const base = `${timestamp.slice(0, 10)}_${timestamp.slice(11, 16).replace(":", "-")}_${safeSegment(input.from)}_${slugifyBody(input.message)}.md`;
+  const body = ["---", `from: ${input.from}`, `to: ${oracle}`, `timestamp: ${timestamp}`, "read: false", "private: true", "---", "", input.message, ""].join("\n");
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o700);
+    mkdirSync(inboxDir, { recursive: true, mode: 0o700 });
+    chmodSync(inboxDir, 0o700);
+    for (let attempt = 1; attempt <= 1000; attempt += 1) {
+      const filename = attempt === 1 ? base : base.replace(/\.md$/, `-${attempt}.md`);
+      const path = join(inboxDir, filename);
+      try {
+        writeFileSync(path, body, { flag: "wx", mode: 0o600 });
+        chmodSync(path, 0o600);
+        return { ok: true, oracle, inboxDir, path, filename, private: true };
+      } catch (error) {
+        if ((error as { code?: string })?.code === "EEXIST") continue;
+        throw error;
+      }
+    }
+    return { ok: false, oracle, reason: `private inbox filename collision limit reached for ${base}` };
+  } catch (error) {
+    return { ok: false, oracle, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The only text typed into the receiver's pane for a private letter. One line, no body. */
+export function formatPrivatePointer(from: string, path: string): string {
+  return `[${from}] private letter → ${path} (body not shown here; read that file)`;
+}
