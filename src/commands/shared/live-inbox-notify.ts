@@ -80,6 +80,10 @@ export function formatInboxNotification(
   from: string,
   unreadCount: number,
 ): string {
+  if (inbox.private) {
+    // private letter — outside ψ/inbox, so point at the real file.
+    return `📬 private letter from ${from} — ${inbox.path}`;
+  }
   return `📬 inbox +${unreadCount} from ${from} — ว่างแล้วค่อย maw inbox (ψ/inbox/${inbox.filename})`;
 }
 

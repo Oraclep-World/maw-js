@@ -213,6 +213,17 @@ function validateExtFields(
     }
   }
 
+  // privateTeam.yaml: path to a team yaml whose `members:` send private letters
+  // (see commands/shared/private-letter.ts). Absent = feature off.
+  if ("privateTeam" in raw) {
+    const pt = raw.privateTeam as { yaml?: unknown } | null;
+    if (pt && typeof pt === "object" && typeof pt.yaml === "string" && pt.yaml.trim().length > 0) {
+      result.privateTeam = { yaml: pt.yaml.trim() };
+    } else {
+      warn("privateTeam", "must be an object with a non-empty string 'yaml'");
+    }
+  }
+
   // oracle: string if present (#804 Step 4 SIGN — v3 from-address prefix)
   if ("oracle" in raw) {
     if (typeof raw.oracle === "string" && raw.oracle.trim().length > 0) {

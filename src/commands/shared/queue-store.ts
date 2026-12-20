@@ -28,6 +28,7 @@
  */
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -90,7 +91,9 @@ export function pendingPath(id: string): string {
 }
 
 function ensurePendingDir(): void {
-  mkdirSync(pendingDir(), { recursive: true });
+  // Pending records hold letter bodies (incl. team private ones): owner-only.
+  mkdirSync(pendingDir(), { recursive: true, mode: 0o700 });
+  chmodSync(pendingDir(), 0o700);
 }
 
 /**
@@ -131,7 +134,8 @@ export function savePending(input: {
   };
   const path = pendingPath(id);
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n");
+  writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(tmp, 0o600);
   renameSync(tmp, path);
   return record;
 }

@@ -176,6 +176,12 @@ export interface MawConfig {
    * src/lib/federation-auth.ts.
    */
   oracle?: string;
+  /**
+   * Private team (private letters): path to a yaml with a top-level `members:` list.
+   * A member's `maw hey` to a non-member goes to the private inbox with a pointer-only
+   * pane line. Env MAW_PRIVATE_TEAM_YAML wins. Absent = feature off.
+   */
+  privateTeam?: { yaml?: string };
   /** Named peers with URLs */
   namedPeers?: PeerConfig[];
   /** Agent → node mapping (e.g. { "homekeeper": "mba", "neo": "white" }) */

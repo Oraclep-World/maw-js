@@ -27,6 +27,8 @@ export type ReceiverInboxResult =
       inboxDir: string;
       path: string;
       filename: string;
+      /** written to ~/.oracle/private-inbox, not a repo ψ/inbox. */
+      private?: true;
     }
   | {
       ok: false;

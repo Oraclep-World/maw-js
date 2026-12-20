@@ -14,7 +14,7 @@ describe("resolveMyName — house name from cwd (no tmux)", () => {
   });
 
   test("<house>-oracle-wt-* -> house", () => {
-    expect(resolveMyName(cfg, noEnv, "/nonexistent/Oraclep-World/tinky-oracle-wt-70-hook-audit", () => undefined)).toBe("tinky");
+    expect(resolveMyName(cfg, noEnv, "/nonexistent/Oraclep-World/other-oracle-wt-70-hook-audit", () => undefined)).toBe("other");
   });
 
   test("unrelated cwd -> config.node", () => {

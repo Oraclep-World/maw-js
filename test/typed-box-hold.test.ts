@@ -47,29 +47,29 @@ describe("typedBoxHoldReason (ora101-oracle#31)", () => {
 
     test("the real wake-inbox-drain prompt (N=3) → null", () => {
       expect(wake).toContain("You have 3 unread messages");
-      expect(typedBoxHoldReason("mobi", pane(`❯\u00a0${wake}`))).toBeNull();
-      expect(typedBoxHoldReason("mobi", pane("❯ You have 12 unread messages in inbox. Run maw inbox --unread to review."))).toBeNull();
+      expect(typedBoxHoldReason("beta", pane(`❯\u00a0${wake}`))).toBeNull();
+      expect(typedBoxHoldReason("beta", pane("❯ You have 12 unread messages in inbox. Run maw inbox --unread to review."))).toBeNull();
     });
 
     test("wake prompt cut off at the row end → null", () => {
       for (const cut of ["You have 3 unread mess", "You have 3 unread messages in inbox. Run maw inb", "You have 3", "You have 3 "]) {
-        expect(typedBoxHoldReason("mobi", pane(`❯\u00a0${cut}`))).toBeNull();
+        expect(typedBoxHoldReason("beta", pane(`❯\u00a0${cut}`))).toBeNull();
       }
     });
 
     test("a maw signature [node:agent] at the start → null", () => {
-      expect(typedBoxHoldReason("rfc", pane("❯\u00a0[main:tinky] 📄 FYI the build is done"))).toBeNull();
-      expect(typedBoxHoldReason("rfc", pane("❯\u00a0[main:herdr-02-tinky] 💬 DISCUSS new case"))).toBeNull();
+      expect(typedBoxHoldReason("rfc", pane("❯\u00a0[main:other] 📄 FYI the build is done"))).toBeNull();
+      expect(typedBoxHoldReason("rfc", pane("❯\u00a0[main:herdr-02-other] 💬 DISCUSS new case"))).toBeNull();
     });
 
     test("the real signatures followed by text → null", () => {
-      for (const sig of ["[main:tinky]", "[main:herdr-02-tinky]", "[main:Ferris]", "[main:rfc-watch]", "[main:ora101]"]) {
+      for (const sig of ["[main:other]", "[main:herdr-02-other]", "[main:Ferris]", "[main:rfc-watch]", "[main:ora101]"]) {
         expect(typedBoxHoldReason("rfc", pane(`❯\u00a0${sig} 🔨 DO something`))).toBeNull();
       }
     });
 
-    test("a person's bracket that only looks like a signature → held (aegis FIX on 2af684ea)", () => {
-      for (const text of ["[10:30] meeting", "[note: check] x", "[a:b]x", "[main:tinky", "[:x] y", "[a b:c] d"]) {
+    test("a person's bracket that only looks like a signature → held (stranger FIX on 2af684ea)", () => {
+      for (const text of ["[10:30] meeting", "[note: check] x", "[a:b]x", "[main:other", "[:x] y", "[a b:c] d"]) {
         expect(typedBoxHoldReason("rfc", pane(`❯\u00a0${text}`))).not.toBeNull();
       }
     });
@@ -81,7 +81,7 @@ describe("typedBoxHoldReason (ora101-oracle#31)", () => {
     test("human text that merely contains 'unread messages' → held", () => {
       expect(typedBoxHoldReason("rfc", pane("❯\u00a0why do I have 3 unread messages in inbox?"))).not.toBeNull();
       expect(typedBoxHoldReason("rfc", pane("❯\u00a0You have 3 unread messages but I am typing something else"))).not.toBeNull();
-      expect(typedBoxHoldReason("rfc", pane("❯\u00a0see [main:tinky] above"))).not.toBeNull();
+      expect(typedBoxHoldReason("rfc", pane("❯\u00a0see [main:other] above"))).not.toBeNull();
     });
   });
 });

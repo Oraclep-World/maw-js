@@ -162,3 +162,47 @@ describe("/api/send queued inbox live notification (#2057)", () => {
       .toBe("📬 inbox +7 from m5:mawjs — ว่างแล้วค่อย maw inbox (ψ/inbox/msg.md)");
   });
 });
+
+describe("/api/send team private letters", () => {
+  const members = () => ({ ok: true as const, members: new Set(["epsilon", "alpha"]) });
+  const privateOk = (input: any) => ({ ok: true as const, oracle: input.receiver, inboxDir: "/priv/atlas", path: "/priv/atlas/l.md", filename: "l.md" });
+
+  test("signed private sender → outside house: pointer typed, repo inbox writer never called", async () => {
+    const repoWrites: any[] = [];
+    const { app, calls } = harness({
+      resolveTarget: (() => ({ type: "local", target: "50-atlas:atlas-oracle" })) as any,
+      writeReceiverInbox: (input: any) => { repoWrites.push(input); return { ok: true, oracle: "atlas", inboxDir: "/repo/ψ/inbox", path: "/repo/ψ/inbox/m.md", filename: "m.md" }; },
+      readPrivateMembers: members,
+      persistPrivateLetter: privateOk as any,
+    });
+    const res = await app.handle(postSend({ target: "atlas", text: "secret-word-xyz" }, { "x-maw-from": "epsilon:main" }));
+    expect(res.status).toBe(200);
+    const typed = calls.filter((c) => c[0] === "sendKeys").map((c) => c[2]).join("\n");
+    expect(typed).not.toContain("secret-word-xyz");
+    expect(typed).toContain("private letter → /priv/atlas/l.md");
+    expect(repoWrites.length).toBe(0);
+  });
+
+  test("private sender to a peer node is refused (403), nothing forwarded", async () => {
+    let fetched = 0;
+    const { app } = harness({
+      resolveTarget: (() => ({ type: "peer", peerUrl: "http://x", node: "far", target: "atlas" })) as any,
+      curlFetch: (async () => { fetched++; return { ok: true, data: { ok: true } }; }) as any,
+      readPrivateMembers: members,
+      persistPrivateLetter: privateOk as any,
+    });
+    const res = await app.handle(postSend({ target: "far:atlas", text: "secret-word-xyz" }, { "x-maw-from": "epsilon:main" }));
+    expect(res.status).toBe(403);
+    expect(fetched).toBe(0);
+  });
+
+  test("non-private sender unchanged: body typed", async () => {
+    const { app, calls } = harness({
+      resolveTarget: (() => ({ type: "local", target: "50-atlas:atlas-oracle" })) as any,
+      readPrivateMembers: members,
+      persistPrivateLetter: (() => { throw new Error("must not be called"); }) as any,
+    });
+    await app.handle(postSend({ target: "atlas", text: "PLAIN-BODY" }, { "x-maw-from": "other:main" }));
+    expect(calls.filter((c) => c[0] === "sendKeys").map((c) => c[2]).join("\n")).toContain("PLAIN-BODY");
+  });
+});
