@@ -106,6 +106,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 // Known-bad first: on 0746bac4 (no private route) the letter shows up in the
 // receiver repo's `git status --porcelain` and the body is typed into the pane.
 
+const preloadYaml = process.env.MAW_PRIVATE_TEAM_YAML;
+const preloadRoot = process.env.MAW_PRIVATE_INBOX_ROOT;
 let tmp: string;
 let repos: Record<string, string>;
 let privRoot: string;
@@ -177,8 +179,8 @@ beforeEach(() => {
 afterEach(() => {
   mockActive = false;
   rmSync(tmp, { recursive: true, force: true });
-  delete process.env.MAW_PRIVATE_TEAM_YAML;
-  delete process.env.MAW_PRIVATE_INBOX_ROOT;
+  process.env.MAW_PRIVATE_TEAM_YAML = preloadYaml;
+  process.env.MAW_PRIVATE_INBOX_ROOT = preloadRoot;
 });
 
 afterAll(() => {
@@ -312,7 +314,7 @@ test("yaml missing + cache present → cache members used (non-member stays norm
   mockActive = true;
   await send("homemate", "kestrel"); // good parse writes the cache under privRoot
   rmSync(join(privRoot, "kestrel"), { recursive: true, force: true });
-  process.env.MAW_PRIVATE_TEAM_YAML = join(tmp, "gone.yaml");
+  rmSync(yamlPath); // same yaml path, now missing
   typed = [];
   await send("tinky", "kestrel");
   expect(typed[0]).toContain(SECRET);
@@ -321,4 +323,25 @@ test("yaml missing + cache present → cache members used (non-member stays norm
   await send("homemate", "kestrel");
   expect(typed.join("\n")).not.toContain(SECRET);
   expect(listPrivate("kestrel").length).toBe(1);
+});
+
+test("sender house from cwd counts (env name says tinky, cwd is homemate-oracle)", async () => {
+  mockActive = true;
+  await send("tinky", "kestrel", { senderCwd: join(tmp, "homemate-oracle", "src"), ancestorCwd: () => undefined });
+  expect(listPrivate("kestrel").length).toBe(1);
+  expect(typed.join("\n")).not.toContain(SECRET);
+});
+
+test("sender house from Claude ancestor cwd counts", async () => {
+  mockActive = true;
+  await send("tinky", "kestrel", { senderCwd: tmp, ancestorCwd: () => join(tmp, "mobi-oracle") });
+  expect(listPrivate("kestrel").length).toBe(1);
+  expect(typed.join("\n")).not.toContain(SECRET);
+});
+
+test("non-member cwd + ancestor stay normal", async () => {
+  mockActive = true;
+  await send("tinky", "kestrel", { senderCwd: join(tmp, "tinky-oracle"), ancestorCwd: () => join(tmp, "tinky-oracle") });
+  expect(listPrivate("kestrel").length).toBe(0);
+  expect(typed[0]).toContain(SECRET);
 });

@@ -123,15 +123,48 @@ describe("last-known-good members cache (ferris FIX)", () => {
       expect(statSync(cache).mode & 0o777).toBe(0o600);
       expect(statSync(join(dir, "root")).mode & 0o777).toBe(0o700);
       const warns: string[] = [];
-      const r = readPrivateMembers(join(dir, "gone.yaml"), undefined, cache, (m) => warns.push(m));
+      rmSync(yaml);
+      const r = readPrivateMembers(yaml, undefined, cache, (m) => warns.push(m));
       expect(r.ok && [...r.members].sort()).toEqual(["homemate", "sommai"]);
       expect(warns.join("")).toContain("last-known-good");
       writeFileSync(yaml, "garbage: yes\n");
       expect(readPrivateMembers(yaml, undefined, cache, () => {}).ok).toBe(true);
       rmSync(cache);
-      const none = readPrivateMembers(join(dir, "gone.yaml"), undefined, cache, () => {});
+      const none = readPrivateMembers(yaml, undefined, cache, () => {});
       expect(none.ok).toBe(false);
       expect(decidePrivateRoute(["tinky"], "kestrel", none).private).toBe(true);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("cache is tied to its yaml path (ora101 poisoned-cache FIX)", () => {
+  test("cache from path A is not used for path B", () => {
+    const dir = mkdtempSync(join(tmpdir(), "privAB-"));
+    try {
+      const a = join(dir, "a.yaml"); const b = join(dir, "b.yaml"); const cache = join(dir, "c.json");
+      writeFileSync(a, "members: [homemate]\n");
+      expect(readPrivateMembers(a, undefined, cache).ok).toBe(true);
+      expect(JSON.parse(readFileSync(cache, "utf-8")).yamlPath).toBe(a);
+      expect(readPrivateMembers(b, undefined, cache, () => {}).ok).toBe(false);
+      rmSync(a);
+      expect(readPrivateMembers(a, undefined, cache, () => {}).ok).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test("override yaml + default cache path → real cache not written", () => {
+    const { existsSync } = require("fs");
+    const { defaultMembersCachePath } = require("../src/commands/shared/private-letter");
+    const real = defaultMembersCachePath({});
+    const before = existsSync(real) ? readFileSync(real, "utf-8") + statSync(real).mtimeMs : "absent";
+    const dir = mkdtempSync(join(tmpdir(), "privover-"));
+    try {
+      writeFileSync(join(dir, "x.yaml"), "members: [homemate]\n");
+      expect(readPrivateMembers(join(dir, "x.yaml"), undefined, real).ok).toBe(true);
+      const after = existsSync(real) ? readFileSync(real, "utf-8") + statSync(real).mtimeMs : "absent";
+      expect(after).toBe(before);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test("preload isolates the suite from the real home", () => {
+    expect(process.env.MAW_PRIVATE_INBOX_ROOT?.startsWith(require("os").tmpdir())).toBe(true);
+    expect(process.env.MAW_PRIVATE_TEAM_YAML?.startsWith(require("os").tmpdir())).toBe(true);
   });
 });

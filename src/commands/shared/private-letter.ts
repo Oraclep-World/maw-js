@@ -15,7 +15,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { randomBytes } from "crypto";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import type { ReceiverInboxResult } from "./receiver-inbox";
 
 export const PRIVATE_TEAM_YAML_ENV = "MAW_PRIVATE_TEAM_YAML";
@@ -83,22 +83,32 @@ export function defaultMembersCachePath(env: NodeJS.ProcessEnv = process.env): s
   return join(defaultPrivateInboxRoot(env), ".members-cache.json");
 }
 
-function writeMembersCache(cachePath: string, members: Set<string>): void {
+interface MembersCacheFile { yamlPath: string; members: string[]; savedAt: string }
+
+/** The real default paths, ignoring env overrides. */
+function builtinYamlPath(): string { return defaultPrivateTeamYamlPath({}); }
+function builtinCachePath(): string { return defaultMembersCachePath({}); }
+
+function writeMembersCache(cachePath: string, yamlPath: string, members: Set<string>): void {
+  // A fixture / override yaml must never write the real default cache (poisoned cache, ora101 20 Dec).
+  if (resolve(cachePath) === builtinCachePath() && resolve(yamlPath) !== builtinYamlPath()) return;
   try {
     const dir = dirname(cachePath);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
     const tmp = `${cachePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ members: [...members].sort(), savedAt: new Date().toISOString() }) + "\n", { mode: 0o600 });
+    const data: MembersCacheFile = { yamlPath: resolve(yamlPath), members: [...members].sort(), savedAt: new Date().toISOString() };
+    writeFileSync(tmp, JSON.stringify(data) + "\n", { mode: 0o600 });
     chmodSync(tmp, 0o600);
     renameSync(tmp, cachePath);
   } catch { /* cache is best effort; the live yaml already answered */ }
 }
 
-function readMembersCache(cachePath: string): Set<string> | null {
+/** Only a cache saved from this same yaml path counts. */
+function readMembersCache(cachePath: string, yamlPath: string): Set<string> | null {
   try {
-    const data = JSON.parse(readFileSync(cachePath, "utf-8")) as { members?: unknown };
-    if (!Array.isArray(data.members)) return null;
+    const data = JSON.parse(readFileSync(cachePath, "utf-8")) as Partial<MembersCacheFile>;
+    if (data.yamlPath !== resolve(yamlPath) || !Array.isArray(data.members)) return null;
     const keys = data.members.filter((m): m is string => typeof m === "string").map(privateNameKey).filter(Boolean);
     return keys.length ? new Set(keys) : null;
   } catch {
@@ -120,14 +130,14 @@ export function readPrivateMembers(
   try {
     const parsed = parsePrivateMembers(read(path));
     if (parsed.ok) {
-      writeMembersCache(cachePath, parsed.members);
+      writeMembersCache(cachePath, path, parsed.members);
       return parsed;
     }
     failure = `${path}: ${parsed.reason}`;
   } catch (error) {
     failure = `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const cached = readMembersCache(cachePath);
+  const cached = readMembersCache(cachePath, path);
   if (cached) {
     warn(`warn: team private list unreadable (${failure}) — using last-known-good copy ${cachePath}`);
     return { ok: true, members: cached };

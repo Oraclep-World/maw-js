@@ -1,3 +1,4 @@
 [test]
 pathIgnorePatterns = ["**/agents/**", "agents/**"]
 testPathIgnorePatterns = ["**/agents/**", "agents/**"]
+preload = ["./test/preload-private-isolation.ts"]

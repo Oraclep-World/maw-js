@@ -494,6 +494,8 @@ export interface CmdSendOptions {
   /** @internal — test seams for ora101-oracle#34 (team private letters). */
   readPrivateMembers?: () => PrivateMembers;
   persistPrivateLetter?: typeof persistPrivateLetter;
+  senderCwd?: string;
+  ancestorCwd?: () => string | undefined;
   /** @internal — test seam for the pre-send input-box read (ora101-oracle#31). Default: sdk `capture` (with `-e`). */
   captureFn?: (target: string, lines: number, host?: string) => Promise<string>;
   /**
@@ -916,7 +918,7 @@ export async function cmdSend(
     try { autoName = resolveMyName(config); } catch { autoName = undefined; }
     const receiver = resolveReceiverOracle({ query, to: query, message: "", from: "" }) ?? query;
     const decision = decidePrivateRoute(
-      [senderIdentity.senderName, senderIdentity.oracle, autoName, houseNameFromCwd(process.cwd()), (() => { try { const a = claudeAncestorCwd(); return a ? houseNameFromCwd(a) : undefined; } catch { return undefined; } })()],
+      [senderIdentity.senderName, senderIdentity.oracle, autoName, houseNameFromCwd(opts.senderCwd ?? process.cwd()), (() => { try { const a = (opts.ancestorCwd ?? claudeAncestorCwd)(); return a ? houseNameFromCwd(a) : undefined; } catch { return undefined; } })()],
       receiver,
       (opts.readPrivateMembers ?? readPrivateMembers)(),
     );
