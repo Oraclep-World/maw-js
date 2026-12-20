@@ -13,3 +13,7 @@ writeFileSync(yaml, "name: private\nmembers: [alpha, beta, gamma, delta, epsilon
 process.env.MAW_PRIVATE_TEAM_YAML = yaml;
 process.env.MAW_PRIVATE_INBOX_ROOT = join(dir, "private-inbox");
 process.env.MAW_TEST_PRIVATE_DIR = dir;
+// resting houses: an empty list, so no test reads the host's config `rest.file`.
+const resting = join(dir, "resting.txt");
+writeFileSync(resting, "");
+process.env.MAW_RESTING_FILE = resting;

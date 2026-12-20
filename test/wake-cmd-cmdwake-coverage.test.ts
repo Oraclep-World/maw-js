@@ -772,6 +772,63 @@ describe("cmdWake main-suite coverage", () => {
     expect(sendTextCalls[0]?.text).not.toContain("claude --agent");
   });
 
+  describe("explicit --session-id resumes that session on a claude-like wrapper", () => {
+    const ID = "0a1b2c3d-1111-4222-8333-444455556666";
+    const wrapConfig = () => ({
+      node: "m5",
+      agents: {},
+      commands: { default: "claude-wrap --dangerously-skip-permissions --continue" },
+    });
+    const savedGeneric = process.env.MAW_GENERIC_ENGINES;
+    afterEach(() => {
+      if (savedGeneric === undefined) delete process.env.MAW_GENERIC_ENGINES;
+      else process.env.MAW_GENERIC_ENGINES = savedGeneric;
+    });
+    const fresh = () => {
+      useRealBuildCommandInDir = true;
+      config = wrapConfig();
+      sessions = [];
+      hasSessions = new Set();
+      detectSessionReturn = null;
+      shouldWakeDecision = { wake: true, reason: "missing" };
+    };
+
+    for (const generic of ["1", "0"]) {
+      test(`launch command carries --resume "<id>", no --continue (MAW_GENERIC_ENGINES=${generic})`, async () => {
+        process.env.MAW_GENERIC_ENGINES = generic;
+        fresh();
+        await captureLogs(() => cmdWake("mawjs", { sessionId: ID, noRehydrate: true, noFleet: true }));
+        const text = sendTextCalls[0]?.text ?? "";
+        expect(text).toContain(`claude-wrap --dangerously-skip-permissions --resume "${ID}"`);
+        expect(text).not.toContain("--continue");
+      });
+    }
+
+    test("without --session-id the wrapper keeps --continue", async () => {
+      fresh();
+      await captureLogs(() => cmdWake("mawjs", { noRehydrate: true, noFleet: true }));
+      expect(sendTextCalls[0]?.text).toContain("--continue");
+      expect(sendTextCalls[0]?.text).not.toContain("--resume");
+    });
+
+    test("--dry-run prints the command it would run", async () => {
+      fresh();
+      const { logs } = await captureLogs(() => cmdWake("mawjs", { sessionId: ID, dryRun: true, noRehydrate: true, noFleet: true }));
+      expect(sendTextCalls).toHaveLength(0);
+      expect(logs.join("\n")).toContain(`would run in mawjs-oracle: `);
+      expect(logs.join("\n")).toContain(`--resume "${ID}"`);
+    });
+
+    for (const bad of ["abc", "id;rm -rf ~", "$(touch x)", "a b c d e f g h", "../../etc/passwd"]) {
+      test(`refuses unsafe session id ${JSON.stringify(bad)}`, async () => {
+        fresh();
+        await expect(cmdWake("mawjs", { sessionId: bad, noRehydrate: true, noFleet: true })).rejects.toThrow("invalid --session-id");
+        expect(sendTextCalls).toHaveLength(0);
+        expect(newSessionCalls).toHaveLength(0);
+      });
+    }
+  });
+
   test("#2661 --wait preserves engine-ready blocking for fresh session creation", async () => {
     sessions = [];
     hasSessions = new Set();

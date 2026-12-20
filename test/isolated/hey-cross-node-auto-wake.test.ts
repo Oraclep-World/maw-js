@@ -85,11 +85,12 @@ const origErr = console.error;
 const origLog = console.log;
 let exitCode: number | undefined;
 let errs: string[] = [];
+let logs: string[] = [];
 
 async function run(fn: () => Promise<unknown>): Promise<void> {
-  exitCode = undefined; errs = [];
+  exitCode = undefined; errs = []; logs = [];
   console.error = (...a: unknown[]) => { errs.push(a.map(String).join(" ")); };
-  console.log = () => {};
+  console.log = (...a: unknown[]) => { logs.push(a.map(String).join(" ")); };
   (process as unknown as { exit: (c?: number) => never }).exit =
     (c?: number): never => { exitCode = c ?? 0; throw new Error("__exit__:" + exitCode); };
   try { await fn(); }
@@ -210,5 +211,51 @@ describe("cmdSend — cross-node auto-wake (#791)", () => {
     const sendCalls = curlFetchCalls.filter(c => c.url.includes("/api/send"));
     expect(sendCalls.length).toBe(1);
     expect(curlFetchCalls.map(c => c.url).join("\n")).toContain("/api/wake");
+  });
+});
+
+describe("cmdSend — cross-node auto-wake skipped for inbox-only letters and resting houses", () => {
+  const { mkdtempSync, writeFileSync, rmSync } = require("fs") as typeof import("fs");
+  const { tmpdir } = require("os") as typeof import("os");
+  const ok = (url: string) => url.includes("/api/wake") || url.includes("/api/send")
+    ? { ok: true, status: 200, data: { ok: true, target: "hojo", state: "queued" } }
+    : { ok: false, status: 500, data: {} };
+  let dir: string;
+  const savedResting = process.env.MAW_RESTING_FILE;
+  beforeEach(() => {
+    mockNamedPeers = [{ name: "phaith", url: "http://phaith:3456" }];
+    curlFetchHandler = ok;
+    dir = mkdtempSync(join(tmpdir(), "maw-resting-"));
+    process.env.MAW_RESTING_FILE = join(dir, "resting.txt");
+    writeFileSync(process.env.MAW_RESTING_FILE, "# resting\nhojo\n");
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    process.env.MAW_RESTING_FILE = savedResting;
+  });
+  const wakes = () => curlFetchCalls.filter(c => c.url.includes("/api/wake")).length;
+
+  test("--inbox: no /api/wake", async () => {
+    writeFileSync(process.env.MAW_RESTING_FILE!, "");
+    await run(() => cmdSend("phaith:hojo", "ping", false, { inboxOnly: true }));
+    expect(wakes()).toBe(0);
+  });
+
+  test("📄 letter: no /api/wake", async () => {
+    writeFileSync(process.env.MAW_RESTING_FILE!, "");
+    await run(() => cmdSend("phaith:hojo", "📄 FYI ping"));
+    expect(wakes()).toBe(0);
+  });
+
+  test("resting house: no /api/wake, letter still sent, one line", async () => {
+    await run(() => cmdSend("phaith:hojo", "ping"));
+    expect(wakes()).toBe(0);
+    expect(curlFetchCalls.filter(c => c.url.includes("/api/send")).length).toBe(1);
+    expect(logs.join("\n")).toContain("hojo is resting — letter left in its inbox, not woken");
+  });
+
+  test("--wake on a resting house: wakes", async () => {
+    await run(() => cmdSend("phaith:hojo", "ping", false, { wake: true }));
+    expect(wakes()).toBe(1);
   });
 });

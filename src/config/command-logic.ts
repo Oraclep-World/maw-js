@@ -4,7 +4,7 @@ import { join } from "path";
 import type { MawConfig } from "./types";
 import type { EngineDef } from "./engine-def";
 import { getChannelEnv, getChannelPermissionMode, getChannelPluginIds } from "../commands/shared/channel-loader";
-import { defaultEngineNameForConfig, engineNamesForConfig, enginePatternKeysForConfig, isClaudeLikeEngine, resolveEngine } from "./engine-registry";
+import { defaultEngineNameForConfig, engineNamesForConfig, enginePatternKeysForConfig, isClaudeLikeCommand, isClaudeLikeEngine, resolveEngine } from "./engine-registry";
 import { UserError } from "../core/util/user-error";
 
 const DISCORD_CHANNEL_PLUGIN = "plugin:discord@claude-plugins-official";
@@ -23,6 +23,25 @@ export interface BuildCommandOpts {
   systemPromptFile?: string;
   /** @internal: set when channels came from repo/global channel config rather than explicit opts. */
   channelConfigLoaded?: boolean;
+  /**
+   * Explicit session to resume (`maw wake --session-id`). For a claude-like
+   * command it becomes `--resume "<id>"` in place of `--continue` (or appended),
+   * whatever resume def the engine has. Must pass isSafeSessionId.
+   */
+  resumeSessionId?: string;
+}
+
+/** UUID-ish: letters, digits, `-` and `_` only (8–128 chars) — nothing a shell would read. */
+export function isSafeSessionId(id: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/.test(id);
+}
+
+function applyExplicitResume(cmd: string, sessionId: string): string {
+  if (!isSafeSessionId(sessionId)) throw new UserError(`invalid session id '${sessionId}' — expected letters, digits, '-' or '_' (8–128 chars)`);
+  if (!isClaudeLikeCommand(cmd)) return cmd;
+  if (/\s--resume(?:\s|=|$)/.test(cmd)) return cmd;
+  if (/\s--continue\b/.test(cmd)) return cmd.replace(/\s*--continue\b/, ` --resume "${sessionId}"`);
+  return `${cmd} --resume "${sessionId}"`;
 }
 
 export type BuildCommandInput = string | BuildCommandOpts | undefined;
@@ -238,7 +257,10 @@ export function buildCommandFromConfig(
   const sessionIds: Record<string, string> = config.sessionIds || {};
   const sessionId = commandMatchNames(agentName).map((name) => sessionIds[name]).find(Boolean)
     || Object.entries(sessionIds).find(([p]) => p !== "default" && matchesAgentPattern(p, agentName))?.[1];
-  if (sessionId && !opts.fresh) {
+  if (opts.resumeSessionId) {
+    // explicit --session-id wins over config sessionIds and over a fresh launch
+    cmd = applyExplicitResume(cmd, opts.resumeSessionId);
+  } else if (sessionId && !opts.fresh) {
     cmd = applyResumeFlag(cmd, engine, sessionId, genericRenderer);
   }
 

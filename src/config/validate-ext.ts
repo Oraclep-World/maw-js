@@ -224,6 +224,16 @@ function validateExtFields(
     }
   }
 
+  // rest.file: one resting house per line; `maw hey` does not wake them.
+  if ("rest" in raw) {
+    const r = raw.rest as { file?: unknown } | null;
+    if (r && typeof r === "object" && typeof r.file === "string" && r.file.trim().length > 0) {
+      result.rest = { file: r.file.trim() };
+    } else {
+      warn("rest", "must be an object with a non-empty string 'file'");
+    }
+  }
+
   // oracle: string if present (#804 Step 4 SIGN — v3 from-address prefix)
   if ("oracle" in raw) {
     if (typeof raw.oracle === "string" && raw.oracle.trim().length > 0) {
