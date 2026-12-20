@@ -737,6 +737,25 @@ describe("cmdSend — delivery branch coverage", () => {
     expect(emitFeedCalls[0].data.from).toBe("alpha:volt-oracle");
   });
 
+  test("peer delivery of a 📄 letter asks the remote node for inbox only", async () => {
+    resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
+    curlFetchHandler = () => ({ ok: true, status: 200, data: { ok: true, state: "queued", target: "oracle" } });
+
+    await runCmd(() => cmdSend("remote:session:oracle", "📄 FYI ping"));
+
+    expect(JSON.parse(curlFetchCalls[0].options.body)).toMatchObject({ inbox: true });
+    expect(logs.join("\n")).toContain("📄 FYI — delivered to inbox only");
+  });
+
+  test("discovery fallback of a 📄 letter asks for inbox only", async () => {
+    resolveTargetReturn = null;
+    findPeerUrl = "http://discovered:3456";
+
+    await runCmd(() => cmdSend("path/target", "📄 FYI hello"));
+
+    expect(JSON.parse(curlFetchCalls[0].options.body)).toMatchObject({ inbox: true });
+  });
+
   test("peer delivery failures emit a failed lifecycle event and exit", async () => {
     resolveTargetReturn = { type: "peer", target: "oracle", node: "remote", peerUrl: "http://remote:3456" };
     curlFetchHandler = () => ({ ok: false, status: 503, data: { error: "down" } });

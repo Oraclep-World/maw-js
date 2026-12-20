@@ -63,6 +63,15 @@ describe("routeComm — top-level send uses core delivery (#1388)", () => {
     ]);
   });
 
+  test("--wake is stripped from the delivered message and forces pane injection", async () => {
+    const handled = await routeComm("hey", ["hey", "local:mawjs", "--wake", "hello"]);
+
+    expect(handled).toBe(true);
+    expect(calls).toEqual([
+      ["local:mawjs", "hello", false, { approve: false, trust: false, inboxOnly: false, wake: true }],
+    ]);
+  });
+
   test("maw hey remains on the same core path", async () => {
     const handled = await routeComm("hey", ["hey", "local:mawjs", "ping"]);
 

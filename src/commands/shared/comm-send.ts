@@ -30,6 +30,7 @@ import { notifyLiveInboxReceiver } from "./live-inbox-notify";
 import { decidePrivateRoute, formatPrivatePointer, persistPrivateLetter, privateTeamYamlPath, readPrivateMembers, type PrivateMembers } from "./private-letter";
 import { rfcHoldReason } from "./rfc-hold";
 import { typedBoxHoldReason, TYPED_BOX_CAPTURE_LINES } from "./typed-box-hold";
+import { decideInboxOnly, FYI_INBOX_REASON } from "./wake-label";
 
 /**
  * Resolve a `session:window` target to a specific pane running an agent
@@ -478,7 +479,10 @@ async function resolveBareLocalTarget(
  *   sender↔target pair to the on-disk trust list so subsequent sends in
  *   either direction skip the gate without operator intervention.
  * - `inboxOnly` (#1860): persist to the receiver inbox without injecting
- *   into the live pane. Normal sends now always inject by default.
+ *   into the live pane.
+ * - `wake`: type into the pane even for a 📄 FYI letter. Without `wake` or
+ *   `inboxOnly`, a letter starting with 📄 goes to the inbox only
+ *   (see wake-label.ts); every other letter is typed.
  * - `from` (#1889): explicit user-facing sender override, `<node>:<oracle>`,
  *   used for SSH relays where auto local identity would impersonate the host.
  * - `currentSession` (#2134): caller-known tmux session used to scope bare
@@ -488,6 +492,8 @@ export interface CmdSendOptions {
   approve?: boolean;
   trust?: boolean;
   inboxOnly?: boolean;
+  /** Type into the pane even for a 📄 FYI letter (`maw hey --wake`). */
+  wake?: boolean;
   from?: string;
   currentSession?: string;
   receiverInbox?: ReceiverInboxWriter | false;
@@ -909,6 +915,8 @@ export async function cmdSend(
   }
 
   const senderName = senderIdentity.senderName;
+  // Label decided on the letter as written, before signing or a private pointer.
+  const delivery = decideInboxOnly(message, opts);
   let outboundMessage = formatSignedMessage(message, { node: senderIdentity.node }, senderName);
   // team private → outside house. Write the letter outside every
   // repo first; from here on the pane, logs and feed carry only a pointer line.
@@ -1023,7 +1031,16 @@ export async function cmdSend(
   // oracle's claude pane. See resolveOraclePane.
   if (result?.type === "local" || result?.type === "self-node") {
     const target = await resolveOraclePane(result.target);
-    if (opts.inboxOnly) {
+    if (delivery.downgraded) {
+      // 📄 FYI letter → same route as --inbox. A failed inbox write falls
+      // through to normal delivery: a letter must never be lost.
+      const inbox = await writeReceiverInbox(target);
+      if (logQueuedInbox(inbox, target, FYI_INBOX_REASON)) {
+        await notifyQueuedInbox(inbox, target, FYI_INBOX_REASON);
+        return;
+      }
+      console.warn(`\x1b[33mwarn\x1b[0m: 📄 FYI letter but receiver inbox is unavailable for ${target} — typing it instead`);
+    } else if (opts.inboxOnly) {
       const inbox = await writeReceiverInbox(target);
       if (logQueuedInbox(inbox, target, "--inbox requested; pane injection skipped")) {
         await notifyQueuedInbox(inbox, target, "--inbox requested; pane injection skipped");
@@ -1163,9 +1180,10 @@ export async function cmdSend(
   // Remote peer → federation HTTP
   if (result?.type === "peer") {
     refuseRemotePrivate(`${result.node}`);
+    if (delivery.downgraded) console.log(`\x1b[90m  ⤷ ${FYI_INBOX_REASON}\x1b[0m`);
     const res = await curlFetch(`${result.peerUrl}/api/send`, {
       method: "POST",
-      body: JSON.stringify({ target: result.target, text: outboundMessage, ...(opts.inboxOnly ? { inbox: true } : {}) }),
+      body: JSON.stringify({ target: result.target, text: outboundMessage, ...(delivery.inboxOnly ? { inbox: true } : {}) }),
       from: senderIdentity.wireFrom, // #804 Step 4 SIGN — sign cross-node /api/send
     });
     if (res.ok && res.data?.ok) {
@@ -1238,9 +1256,10 @@ export async function cmdSend(
   const peerUrl = isBareLocalHeyTarget(query) ? null : await findPeerForTarget(query, sessions);
   if (peerUrl) {
     refuseRemotePrivate(peerUrl);
+    if (delivery.downgraded) console.log(`\x1b[90m  ⤷ ${FYI_INBOX_REASON}\x1b[0m`);
     const res = await curlFetch(`${peerUrl}/api/send`, {
       method: "POST",
-      body: JSON.stringify({ target: query, text: outboundMessage, ...(opts.inboxOnly ? { inbox: true } : {}) }),
+      body: JSON.stringify({ target: query, text: outboundMessage, ...(delivery.inboxOnly ? { inbox: true } : {}) }),
       from: senderIdentity.wireFrom, // #804 Step 4 SIGN — sign discovery-fallback /api/send
     });
     if (res.ok && res.data?.ok) {

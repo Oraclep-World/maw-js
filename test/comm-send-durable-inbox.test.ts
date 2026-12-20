@@ -96,7 +96,7 @@ const origSshTty = process.env.SSH_TTY;
 
 const { cmdSend } = await import("../src/commands/shared/comm-send");
 
-async function runCmd(extra: Record<string, unknown> = {}) {
+async function runCmd(extra: Record<string, unknown> = {}, message = "hello") {
   console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
   console.error = (...args: unknown[]) => { errs.push(args.map(String).join(" ")); };
   (process as unknown as { exit: (code?: number) => never }).exit = (code?: number): never => {
@@ -104,7 +104,7 @@ async function runCmd(extra: Record<string, unknown> = {}) {
     throw new Error(`__exit__:${exitCode}`);
   };
   try {
-    await cmdSend("oracle", "hello", false, {
+    await cmdSend("oracle", message, false, {
       noVerifySubmit: true,
       receiverInbox: async () => {
         order.push("receiverInbox");
@@ -255,3 +255,46 @@ describe("cmdSend holds a letter while the target's input box has typed text (or
 });
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+
+describe("cmdSend: a 📄 FYI letter goes to the inbox only (wake-label.ts)", () => {
+  // Known-bad first: on the code before this rule, a 📄 letter was typed.
+  for (const msg of ["📄 FYI the build is green", "[main:alpha] 📄 FYI x"]) {
+    test(`inbox only, nothing typed: ${msg}`, async () => {
+      await runCmd({}, msg);
+      expect(exitCode).toBeUndefined();
+      expect(order).toEqual(["receiverInbox"]);
+      expect(stripAnsi(logs.join("\n"))).toContain("⤷ 📄 FYI — delivered to inbox only; use --wake to type it");
+      expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ QUEUED → ");
+    });
+  }
+
+  for (const msg of ["hello", "🔔 disk full", "🔨 DO x", "💬 DISCUSS", "done", "[main:alpha] PASS", "note: 📄 quoted later"]) {
+    test(`typed as before: ${msg}`, async () => {
+      await runCmd({}, msg);
+      expect(order).toEqual(["receiverInbox", "sendKeys"]);
+    });
+  }
+
+  test("--wake types a 📄 letter", async () => {
+    await runCmd({ wake: true }, "📄 FYI x");
+    expect(order).toEqual(["receiverInbox", "sendKeys"]);
+  });
+
+  test("--inbox still forces file only", async () => {
+    await runCmd({ inboxOnly: true }, "🔨 DO x");
+    expect(order).toEqual(["receiverInbox"]);
+  });
+
+  test("📄 letter whose inbox write fails is typed, never lost", async () => {
+    const origWarn = console.warn;
+    const warns: string[] = [];
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")); };
+    try {
+      await runCmd({ receiverInbox: false }, "📄 FYI x");
+    } finally {
+      console.warn = origWarn;
+    }
+    expect(order).toEqual(["sendKeys"]);
+    expect(warns.join("\n")).toContain("📄 FYI letter but receiver inbox is unavailable");
+  });
+});
