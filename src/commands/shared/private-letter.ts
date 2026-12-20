@@ -12,10 +12,10 @@
  * Unreadable / unparseable yaml = fail safe: every sender counts as private and no
  * receiver does, so every letter takes the private route (no leak, loud warning).
  */
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { randomBytes } from "crypto";
-import { join } from "path";
+import { dirname, join } from "path";
 import type { ReceiverInboxResult } from "./receiver-inbox";
 
 export const PRIVATE_TEAM_YAML_ENV = "MAW_PRIVATE_TEAM_YAML";
@@ -42,6 +42,8 @@ export function privateNameKey(raw: string | undefined | null): string {
   return value
     .replace(/\.[0-9]+$/, "")
     .replace(/^.*\//, "")
+    // herdr panes name sessions herdr-NN-<house>; tmux uses NN-<house> (aegis FIX on 4cdb2826)
+    .replace(/^herdr-\d+-/i, "")
     .replace(/^\d+-/, "")
     .replace(/-oracle$/i, "")
     .toLowerCase();
@@ -77,18 +79,60 @@ export function parsePrivateMembers(text: string): PrivateMembers {
   return { ok: true, members: new Set(keys) };
 }
 
+export function defaultMembersCachePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(defaultPrivateInboxRoot(env), ".members-cache.json");
+}
+
+function writeMembersCache(cachePath: string, members: Set<string>): void {
+  try {
+    const dir = dirname(cachePath);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const tmp = `${cachePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ members: [...members].sort(), savedAt: new Date().toISOString() }) + "\n", { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, cachePath);
+  } catch { /* cache is best effort; the live yaml already answered */ }
+}
+
+function readMembersCache(cachePath: string): Set<string> | null {
+  try {
+    const data = JSON.parse(readFileSync(cachePath, "utf-8")) as { members?: unknown };
+    if (!Array.isArray(data.members)) return null;
+    const keys = data.members.filter((m): m is string => typeof m === "string").map(privateNameKey).filter(Boolean);
+    return keys.length ? new Set(keys) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Members from the yaml; every good parse refreshes a last-known-good cache (600).
+ * Yaml missing/unparseable → cache (with a warning); no cache either → not ok (fail closed).
+ */
 export function readPrivateMembers(
   path: string = defaultPrivateTeamYamlPath(),
   read: (p: string) => string = (p) => readFileSync(p, "utf-8"),
+  cachePath: string = defaultMembersCachePath(),
+  warn: (msg: string) => void = (m) => console.warn(m),
 ): PrivateMembers {
-  let text: string;
+  let failure: string;
   try {
-    text = read(path);
+    const parsed = parsePrivateMembers(read(path));
+    if (parsed.ok) {
+      writeMembersCache(cachePath, parsed.members);
+      return parsed;
+    }
+    failure = `${path}: ${parsed.reason}`;
   } catch (error) {
-    return { ok: false, reason: `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}` };
+    failure = `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const parsed = parsePrivateMembers(text);
-  return parsed.ok ? parsed : { ok: false, reason: `${path}: ${parsed.reason}` };
+  const cached = readMembersCache(cachePath);
+  if (cached) {
+    warn(`warn: team private list unreadable (${failure}) — using last-known-good copy ${cachePath}`);
+    return { ok: true, members: cached };
+  }
+  return { ok: false, reason: `${failure}; no last-known-good copy at ${cachePath}` };
 }
 
 export interface PrivateRouteDecision {

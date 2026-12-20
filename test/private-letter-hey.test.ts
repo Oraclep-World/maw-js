@@ -248,7 +248,7 @@ describe("ora101-oracle#34 team private letters", () => {
   test("non-private sender: unchanged", async () => {
     await send("tinky", "kestrel");
     expect(gitStatus(repos.kestrel!)).toContain("ψ/inbox/");
-    expect(existsSync(privRoot)).toBe(false);
+    expect(listPrivate("kestrel").length + listPrivate("sommai").length).toBe(0);
     expect(typed[0]).toContain(SECRET);
   });
 
@@ -275,4 +275,50 @@ describe("ora101-oracle#34 team private letters", () => {
     expect(typed.length).toBe(0);
     expect(gitStatus(repos.kestrel!)).toBe("");
   });
+
+  for (const name of ["herdr-40-sommai", "40-sommai", "herdr-39-homemate"]) {
+    test(`herdr/tmux session name ${name} counts as private (aegis FIX)`, async () => {
+      await send(name, "kestrel");
+      expect(gitStatus(repos.kestrel!)).toBe("");
+      expect(listPrivate("kestrel").length).toBe(1);
+      expect(typed.join("\n")).not.toContain(SECRET);
+    });
+  }
+
+  test("main:herdr-40-sommai as signed sender counts as private", async () => {
+    await send("tinky", "kestrel", { from: "main:herdr-40-sommai" });
+    expect(gitStatus(repos.kestrel!)).toBe("");
+    expect(listPrivate("kestrel").length).toBe(1);
+    expect(typed.join("\n")).not.toContain(SECRET);
+  });
+
+  test("non-member herdr-43-aegis stays normal", async () => {
+    await send("herdr-43-aegis", "kestrel");
+    expect(gitStatus(repos.kestrel!)).toContain("ψ/inbox/");
+    expect(listPrivate("kestrel").length + listPrivate("sommai").length).toBe(0);
+    expect(typed[0]).toContain(SECRET);
+  });
+
+  test("receiver herdr-40-sommai counts as private (private → private unchanged)", async () => {
+    repos["herdr-40-sommai"] = repos.sommai!;
+    await send("herdr-39-homemate", "herdr-40-sommai");
+    expect(listPrivate("sommai").length).toBe(0);
+    expect(listPrivate("kestrel").length + listPrivate("sommai").length).toBe(0);
+    expect(typed[0]).toContain(SECRET);
+  });
+});
+
+test("yaml missing + cache present → cache members used (non-member stays normal)", async () => {
+  mockActive = true;
+  await send("homemate", "kestrel"); // good parse writes the cache under privRoot
+  rmSync(join(privRoot, "kestrel"), { recursive: true, force: true });
+  process.env.MAW_PRIVATE_TEAM_YAML = join(tmp, "gone.yaml");
+  typed = [];
+  await send("tinky", "kestrel");
+  expect(typed[0]).toContain(SECRET);
+  expect(gitStatus(repos.kestrel!)).toContain("ψ/inbox/");
+  typed = [];
+  await send("homemate", "kestrel");
+  expect(typed.join("\n")).not.toContain(SECRET);
+  expect(listPrivate("kestrel").length).toBe(1);
 });

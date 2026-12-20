@@ -28,7 +28,7 @@ describe("parsePrivateMembers", () => {
 
 describe("readPrivateMembers", () => {
   test("missing file → not ok with reason", () => {
-    const r = readPrivateMembers("/nonexistent/private.yaml");
+    const r = readPrivateMembers("/nonexistent/private.yaml", undefined, "/nonexistent/cache.json");
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toContain("cannot read");
   });
@@ -90,4 +90,48 @@ import { formatInboxNotification } from "../src/commands/shared/live-inbox-notif
 test("status-line notice for a private letter names the private path", () => {
   expect(formatInboxNotification({ ok: true, oracle: "k", inboxDir: "/p/k", path: "/p/k/a.md", filename: "a.md", private: true }, "main:homemate", 3))
     .toBe("📬 private letter from main:homemate — /p/k/a.md");
+});
+
+test("privateNameKey strips herdr-NN- and NN- after an optional node prefix", () => {
+  for (const n of ["herdr-40-sommai", "40-sommai", "main:herdr-40-sommai", "main:40-sommai-oracle", "HERDR-40-Sommai"]) expect(privateNameKey(n)).toBe("sommai");
+  expect(privateNameKey("herdr-43-aegis")).toBe("aegis");
+});
+
+test("ACL pending records are 600 in a 700 dir", async () => {
+  const home = mkdtempSync(join(tmpdir(), "mawhome-"));
+  const prev = process.env.MAW_HOME;
+  process.env.MAW_HOME = home;
+  try {
+    const { savePending, pendingDir } = await import("../src/commands/shared/queue-store");
+    const r = savePending({ sender: "homemate", target: "kestrel", message: "x" });
+    expect(statSync(pendingDir()).mode & 0o777).toBe(0o700);
+    expect(statSync(join(pendingDir(), `${r.id}.json`)).mode & 0o777).toBe(0o600);
+  } finally {
+    if (prev === undefined) delete process.env.MAW_HOME; else process.env.MAW_HOME = prev;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+describe("last-known-good members cache (ferris FIX)", () => {
+  test("good parse writes cache 600; yaml missing → cache used with warning; both missing → not ok", () => {
+    const dir = mkdtempSync(join(tmpdir(), "privcache-"));
+    try {
+      const yaml = join(dir, "p.yaml");
+      const cache = join(dir, "root", ".members-cache.json");
+      writeFileSync(yaml, "members: [sommai, homemate]\n");
+      expect(readPrivateMembers(yaml, undefined, cache).ok).toBe(true);
+      expect(statSync(cache).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, "root")).mode & 0o777).toBe(0o700);
+      const warns: string[] = [];
+      const r = readPrivateMembers(join(dir, "gone.yaml"), undefined, cache, (m) => warns.push(m));
+      expect(r.ok && [...r.members].sort()).toEqual(["homemate", "sommai"]);
+      expect(warns.join("")).toContain("last-known-good");
+      writeFileSync(yaml, "garbage: yes\n");
+      expect(readPrivateMembers(yaml, undefined, cache, () => {}).ok).toBe(true);
+      rmSync(cache);
+      const none = readPrivateMembers(join(dir, "gone.yaml"), undefined, cache, () => {});
+      expect(none.ok).toBe(false);
+      expect(decidePrivateRoute(["tinky"], "kestrel", none).private).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });

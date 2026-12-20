@@ -916,7 +916,7 @@ export async function cmdSend(
     try { autoName = resolveMyName(config); } catch { autoName = undefined; }
     const receiver = resolveReceiverOracle({ query, to: query, message: "", from: "" }) ?? query;
     const decision = decidePrivateRoute(
-      [senderIdentity.senderName, senderIdentity.oracle, autoName],
+      [senderIdentity.senderName, senderIdentity.oracle, autoName, houseNameFromCwd(process.cwd()), (() => { try { const a = claudeAncestorCwd(); return a ? houseNameFromCwd(a) : undefined; } catch { return undefined; } })()],
       receiver,
       (opts.readPrivateMembers ?? readPrivateMembers)(),
     );
