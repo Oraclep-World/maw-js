@@ -96,8 +96,6 @@ const origSshTty = process.env.SSH_TTY;
 
 const { cmdSend } = await import("../src/commands/shared/comm-send");
 
-// Tests here exercise the typed path, so they force it with `wake: true`
-// unless they pass `wake: false` to test the label rule (wake-label.ts).
 async function runCmd(extra: Record<string, unknown> = {}, message = "hello") {
   console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
   console.error = (...args: unknown[]) => { errs.push(args.map(String).join(" ")); };
@@ -108,7 +106,6 @@ async function runCmd(extra: Record<string, unknown> = {}, message = "hello") {
   try {
     await cmdSend("oracle", message, false, {
       noVerifySubmit: true,
-      wake: true,
       receiverInbox: async () => {
         order.push("receiverInbox");
         return { ok: true, oracle: "oracle", inboxDir: "/tmp/inbox", path: "/tmp/inbox/msg.md", filename: "msg.md" };
@@ -259,65 +256,45 @@ describe("cmdSend holds a letter while the target's input box has typed text (or
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
-describe("cmdSend types only letters with a wake label (wake-label.ts)", () => {
-  const plain = { wake: false };
-
-  // Known-bad first: on the code before this rule, these letters were typed.
-  test("unlabelled letter: inbox only, nothing typed, one downgrade line", async () => {
-    await runCmd(plain, "hello");
-    expect(exitCode).toBeUndefined();
-    expect(order).toEqual(["receiverInbox"]);
-    const out = stripAnsi(logs.join("\n"));
-    expect(out).toContain("⤷ no wake label (🔨/💬/🔔/done/PASS/FIX) — delivered to inbox only; use --wake to type it");
-    expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ QUEUED → ");
-    expect(logMessageCalls).toContainEqual(["sender", "oracle", "[test-node:sender] hello", "inbox"]);
-  });
-
-  test("📄 FYI letter: inbox only, nothing typed", async () => {
-    await runCmd(plain, "📄 FYI the build is green");
-    expect(order).toEqual(["receiverInbox"]);
-  });
-
-  test("a 🔨 quoted deep inside a long FYI: inbox only", async () => {
-    await runCmd(plain, "FYI: under the new rule, a letter that starts with 🔨 DO wakes the house");
-    expect(order).toEqual(["receiverInbox"]);
-  });
-
-  for (const msg of ["🔨 DO restart", "💬 DISCUSS this", "🔔 disk full", "done — merged", "PASS on abc", "FIX: two holes", "ended", "[main:alpha] done", "[main:alpha] 💬 PASS", "[main:alpha] 🔨 DO x"]) {
-    test(`wakes: ${msg}`, async () => {
-      await runCmd(plain, msg);
-      expect(order).toEqual(["receiverInbox", "sendKeys"]);
-      expect(stripAnsi(logs.join("\n"))).not.toContain("no wake label");
+describe("cmdSend: a 📄 FYI letter goes to the inbox only (wake-label.ts)", () => {
+  // Known-bad first: on the code before this rule, a 📄 letter was typed.
+  for (const msg of ["📄 FYI the build is green", "[main:alpha] 📄 FYI x"]) {
+    test(`inbox only, nothing typed: ${msg}`, async () => {
+      await runCmd({}, msg);
+      expect(exitCode).toBeUndefined();
+      expect(order).toEqual(["receiverInbox"]);
+      expect(stripAnsi(logs.join("\n"))).toContain("⤷ 📄 FYI — delivered to inbox only; use --wake to type it");
+      expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ QUEUED → ");
     });
   }
 
-  test("--wake forces typing of an unlabelled letter", async () => {
-    await runCmd({ wake: true }, "hello");
+  for (const msg of ["hello", "🔔 disk full", "🔨 DO x", "💬 DISCUSS", "done", "[main:alpha] PASS", "note: 📄 quoted later"]) {
+    test(`typed as before: ${msg}`, async () => {
+      await runCmd({}, msg);
+      expect(order).toEqual(["receiverInbox", "sendKeys"]);
+    });
+  }
+
+  test("--wake types a 📄 letter", async () => {
+    await runCmd({ wake: true }, "📄 FYI x");
     expect(order).toEqual(["receiverInbox", "sendKeys"]);
   });
 
-  test("--inbox still forces file only, even for a 🔨 letter", async () => {
-    await runCmd({ wake: false, inboxOnly: true }, "🔨 DO restart");
+  test("--inbox still forces file only", async () => {
+    await runCmd({ inboxOnly: true }, "🔨 DO x");
     expect(order).toEqual(["receiverInbox"]);
-    expect(stripAnsi(logs.join("\n"))).toContain("--inbox requested; pane injection skipped");
   });
 
-  test("unlabelled letter whose inbox write fails is typed, never lost", async () => {
+  test("📄 letter whose inbox write fails is typed, never lost", async () => {
     const origWarn = console.warn;
     const warns: string[] = [];
     console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")); };
     try {
-      await runCmd({ wake: false, receiverInbox: false }, "hello");
+      await runCmd({ receiverInbox: false }, "📄 FYI x");
     } finally {
       console.warn = origWarn;
     }
     expect(order).toEqual(["sendKeys"]);
-    expect(warns.join("\n")).toContain("no wake label but receiver inbox is unavailable");
-  });
-
-  test("a labelled letter still meets the typed-box hold", async () => {
-    await runCmd({ wake: false, captureFn: async () => "chat\n──────\n❯ half-typed\n──────\n  status" }, "🔨 DO x");
-    expect(order).toEqual(["receiverInbox"]);
-    expect(stripAnsi(logs.join("\n"))).toContain("input box has typed text");
+    expect(warns.join("\n")).toContain("📄 FYI letter but receiver inbox is unavailable");
   });
 });

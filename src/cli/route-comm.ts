@@ -21,8 +21,8 @@ function printCommUsage(cmd: "hey" | "send" | "notify", write: (line: string) =>
   }
   write("  --from <node:oracle>: explicit sender for SSH relays; env fallback: MAW_SENDER");
   write("  --inbox: write receiver inbox only; skip pane injection");
-  write("  --wake:  type into the pane even without a wake label");
-  write("  default: typed only when the letter starts with 🔨/💬/🔔 or done/PASS/FIX/ended; else inbox only");
+  write("  --wake:  type into the pane even for a 📄 FYI letter");
+  write("  default: write receiver inbox and type into the pane; a letter starting with 📄 is inbox only");
   write("  --no-verify-submit: skip the post-send Enter-retry probe (#1907). Saves ~800ms per call; only set for tight loops.");
   write("  --force: deprecated compatibility alias; delivery is already forced by default");
   write("  target forms:");
