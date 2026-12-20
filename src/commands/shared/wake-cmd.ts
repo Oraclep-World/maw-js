@@ -5,6 +5,7 @@ import { join } from "path";
 import { ghqFind } from "../../core/ghq";
 import { buildCommandInDir, cfgTimeout, loadConfig, saveConfig } from "../../config";
 import { defaultEngineNameForConfig } from "../../config/engine-registry";
+import { isSafeSessionId } from "../../config/command-logic";
 import { resolveWorktreeTarget } from "../../core/matcher/resolve-target";
 import { normalizeWorktreeLayout, type WorktreeLayout } from "../../core/fleet/worktree-layout";
 import { prefixCommandWithSpawnSessionEnv } from "../../core/fleet/parent-session";
@@ -479,11 +480,12 @@ type WakeCommandOptions = Pick<WakeOptions, "engine" | "parentSessionId" | "sess
 };
 
 function buildWakeCommand(windowName: string, cwd: string, opts: WakeCommandOptions): string {
+  const resume = opts.sessionId ? { resumeSessionId: opts.sessionId } : {};
   const commandOpts = opts.channels
-    ? { engine: opts.engine, channels: ["plugin:discord@claude-plugins-official"], fresh: opts.freshLaunch }
+    ? { engine: opts.engine, channels: ["plugin:discord@claude-plugins-official"], fresh: opts.freshLaunch, ...resume }
     : opts.freshLaunch
-      ? { engine: opts.engine, fresh: true }
-      : opts.engine;
+      ? { engine: opts.engine, fresh: true, ...resume }
+      : opts.sessionId ? { engine: opts.engine, ...resume } : opts.engine;
   return prefixCommandWithSpawnSessionEnv(
     buildCommandInDir(windowName, cwd, commandOpts),
     { explicit: opts.parentSessionId, sessionId: opts.sessionId, cwd },
@@ -1017,6 +1019,9 @@ export function shouldMarkWakeInboxRead(opts: Pick<WakeOptions, "dryRun" | "list
 }
 
 export async function cmdWake(oracle: string, opts: WakeOptions): Promise<string> {
+  if (opts.sessionId !== undefined && !isSafeSessionId(opts.sessionId)) {
+    throw new UserError(`invalid --session-id '${opts.sessionId}' — expected letters, digits, '-' or '_' (8–128 chars)`);
+  }
   // Canonicalize the bare name before any lookup — strips trailing `/`, `/.git`, `/.git/`
   // so `maw wake token-oracle/` (tab-completion artifact) resolves the same as `token-oracle`.
   oracle = normalizeTarget(oracle);
@@ -1285,6 +1290,9 @@ export async function cmdWake(oracle: string, opts: WakeOptions): Promise<string
       console.log(`\x1b[32m+\x1b[0m would create session '${plannedSession}' (main: ${mainWindowName})`);
     } else if (session) {
       console.log(`\x1b[36m→\x1b[0m would reuse session: ${session}`);
+    }
+    if (foreignSession || shouldCreateSession) {
+      console.log(`\x1b[36m→\x1b[0m would run in ${mainWindowName}: ${buildWakeCommand(mainWindowName, repoPath, opts)}`);
     }
 
     if (opts.task || opts.wt) {
