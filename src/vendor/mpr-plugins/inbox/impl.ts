@@ -744,10 +744,35 @@ function markInboxFrontmatterRead(content: string, timestamp = new Date().toISOS
   return frontmatter + content.slice(end + "\n---".length);
 }
 
+/**
+ * Pick one letter by id or fragment.
+ * 1. exact id match (a trailing ".md" is accepted) wins;
+ * 2. else exactly one filename containing the text (case-insensitive);
+ * 3. else several contain it -> report them, change nothing, exit code 1;
+ * 4. none -> returns undefined (caller prints its "not found").
+ */
+export function resolveInboxMessage(msgs: InboxMessage[], query: string): InboxMessage | undefined {
+  const exactId = query.replace(/\.md$/, "");
+  const exact = msgs.find(m => m.id === exactId);
+  if (exact) return exact;
+  const q = query.toLowerCase();
+  const hits = msgs.filter(m => m.filename.toLowerCase().includes(q));
+  if (hits.length === 1) return hits[0];
+  if (hits.length > 1) {
+    console.error(`\x1b[31merror\x1b[0m: ambiguous id "${query}" matches ${hits.length} messages:`);
+    for (const m of hits) console.error(`  ${m.filename}`);
+    process.exitCode = 1;
+    return AMBIGUOUS as any;
+  }
+  return undefined;
+}
+const AMBIGUOUS = Symbol("ambiguous");
+
 export async function cmdInboxMarkRead(id: string) {
   if (!id) { console.error("usage: maw inbox read <id>"); return; }
   const msgs = loadInboxMessages(resolveInboxDir());
-  const msg = msgs.find(m => m.id === id || m.filename.includes(id));
+  const msg = resolveInboxMessage(msgs, id);
+  if ((msg as any) === AMBIGUOUS) return;
   if (!msg) { console.error(`\x1b[31merror\x1b[0m: message not found: ${id}`); return; }
   if (msg.frontmatter.read) { console.log(`\x1b[90malready read:\x1b[0m ${msg.filename}`); return; }
   const content = readFileSync(msg.path, "utf-8");
@@ -766,10 +791,11 @@ export async function cmdInboxRead(target?: string) {
   const msgs = loadInboxMessages(resolveInboxDir());
   await refreshCurrentInboxStatusBadge(msgs);
   if (!msgs.length) { console.log("\x1b[90mno inbox messages\x1b[0m"); return; }
-  const n = target ? parseInt(target) : NaN;
+  const n = target && /^\d+$/.test(target) ? parseInt(target) : NaN;
   const msg = !target ? msgs[0]
     : !isNaN(n) ? msgs[n - 1]
-    : msgs.find(m => m.id.toLowerCase().includes(target.toLowerCase()));
+    : resolveInboxMessage(msgs, target);
+  if ((msg as any) === AMBIGUOUS) return;
   if (!msg) { console.error(`\x1b[31merror\x1b[0m: not found: ${target}`); return; }
   console.log(`\n\x1b[36m${msg.filename}\x1b[0m\n\x1b[90mfrom: ${msg.frontmatter.from}  ${msg.timestamp.toISOString()}\x1b[0m\n`);
   console.log(msg.body);
