@@ -96,7 +96,7 @@ const origSshTty = process.env.SSH_TTY;
 
 const { cmdSend } = await import("../src/commands/shared/comm-send");
 
-async function runCmd() {
+async function runCmd(extra: Record<string, unknown> = {}) {
   console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
   console.error = (...args: unknown[]) => { errs.push(args.map(String).join(" ")); };
   (process as unknown as { exit: (code?: number) => never }).exit = (code?: number): never => {
@@ -110,6 +110,7 @@ async function runCmd() {
         order.push("receiverInbox");
         return { ok: true, oracle: "oracle", inboxDir: "/tmp/inbox", path: "/tmp/inbox/msg.md", filename: "msg.md" };
       },
+      ...extra,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -215,6 +216,41 @@ describe("cmdSend holds a letter while rfc is about to clear the house", () => {
   test("no clearing marker: normal delivery", async () => {
     await runCmd();
     expect(order).toEqual(["receiverInbox", "sendKeys"]);
+  });
+});
+
+describe("cmdSend holds a letter while the target's input box has typed text (ora101-oracle#31)", () => {
+  // `tmux capture-pane -e` shape: Claude's input line, a dim suggestion, a statusline below.
+  const box = (inputLine: string) => `some chat\n──────\n${inputLine}\n──────\n  statusline`;
+
+  test("typed text: letter goes to the inbox only, no keystrokes", async () => {
+    await runCmd({ captureFn: async () => box("❯\u00a0// half-typed by Pleam") });
+
+    expect(exitCode).toBeUndefined();
+    expect(order).toEqual(["receiverInbox"]);
+    expect(stripAnsi(logs.join("\n"))).toContain(
+      "held: oracle's input box has typed text (someone is typing) — letter is in its ψ/inbox",
+    );
+    expect(stripAnsi(logs.at(-1) ?? "")).toStartWith("✓ QUEUED → ");
+    expect(logMessageCalls).toContainEqual(["sender", "oracle", "[test-node:sender] hello", "inbox"]);
+  });
+
+  test("dim suggestion only: normal delivery", async () => {
+    await runCmd({ captureFn: async () => box("❯\u00a0\x1b[2mrun the tests\x1b[0m") });
+    expect(order).toEqual(["receiverInbox", "sendKeys"]);
+  });
+
+  test("capture throws: normal delivery (fail open)", async () => {
+    await runCmd({ captureFn: async () => { throw new Error("no such pane"); } });
+    expect(order).toEqual(["receiverInbox", "sendKeys"]);
+  });
+
+  test("typed text but the inbox write fails: falls through to normal delivery", async () => {
+    await runCmd({
+      captureFn: async () => box("❯ typing"),
+      receiverInbox: false,
+    });
+    expect(order).toEqual(["sendKeys"]);
   });
 });
 

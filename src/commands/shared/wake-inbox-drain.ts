@@ -66,10 +66,18 @@ function markFrontmatterRead(raw: string, timestamp: string): string {
   return fm + raw.slice(end + "\n---".length);
 }
 
+/**
+ * The wake prompt is `${WAKE_INBOX_PROMPT_HEAD}<N>${WAKE_INBOX_PROMPT_TAIL}\n`. Exported so
+ * typed-box-hold.ts (ora101-oracle#31) can tell this maw-written text from a human's
+ * without keeping a second copy of the sentence.
+ */
+export const WAKE_INBOX_PROMPT_HEAD = "You have ";
+export const WAKE_INBOX_PROMPT_TAIL = " unread messages in inbox. Run maw inbox --unread to review.";
+
 export function formatWakeInboxPrompt(messages: WakeInboxMessage[], omittedCount = 0): string {
   const unreadCount = messages.length + omittedCount;
   if (unreadCount <= 0) return "";
-  return `You have ${unreadCount} unread messages in inbox. Run maw inbox --unread to review.\n`;
+  return `${WAKE_INBOX_PROMPT_HEAD}${unreadCount}${WAKE_INBOX_PROMPT_TAIL}\n`;
 }
 
 export function mergeWakeInboxPrompt(existingPrompt: string | undefined, inboxPrompt: string): string | undefined {
