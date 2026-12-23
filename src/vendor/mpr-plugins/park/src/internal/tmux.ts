@@ -46,8 +46,11 @@ export function tmuxListWindows(session: string): TmuxWindow[] {
  * single buffer path. Async because of the inter-keystroke delays.
  */
 export async function tmuxSendText(target: string, text: string): Promise<void> {
-  spawnSync("tmux", ["load-buffer", "-"], { input: text, encoding: "utf8" });
-  spawnSync("tmux", ["paste-buffer", "-t", target]);
+  const name = `maw-${crypto.randomUUID()}`; // one buffer per send, deleted after the paste
+  spawnSync("tmux", ["load-buffer", "-b", name, "-"], { input: text, encoding: "utf8" });
+  if (spawnSync("tmux", ["paste-buffer", "-d", "-b", name, "-t", target]).status !== 0) {
+    spawnSync("tmux", ["delete-buffer", "-b", name]);
+  }
   await new Promise((r) => setTimeout(r, 1500));
   spawnSync("tmux", ["send-keys", "-t", target, "Enter"]);
   await new Promise((r) => setTimeout(r, 700));
