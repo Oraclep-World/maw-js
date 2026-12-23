@@ -52,9 +52,11 @@ describe("park vendor tmux helpers", () => {
 
     await tmuxSendText("dev:1.0", "hello\nworld");
 
+    const name = calls[0].args[2];
+    expect(name).toMatch(/^maw-[0-9a-f-]{36}$/); // a buffer of its own, so a parallel send cannot replace the text
     expect(calls.map((c) => c.args)).toEqual([
-      ["load-buffer", "-"],
-      ["paste-buffer", "-t", "dev:1.0"],
+      ["load-buffer", "-b", name, "-"],
+      ["paste-buffer", "-d", "-b", name, "-t", "dev:1.0"],
       ["send-keys", "-t", "dev:1.0", "Enter"],
       ["send-keys", "-t", "dev:1.0", "Enter"],
     ]);

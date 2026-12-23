@@ -520,15 +520,26 @@ export class Tmux {
 
   // --- Buffers ---
 
-  async loadBuffer(text: string): Promise<void> {
+  /** `name` = a buffer of its own; without it tmux uses its one newest-first stack, shared by every sender. */
+  async loadBuffer(text: string, name?: string): Promise<void> {
     const escaped = text.replace(/'/g, "'\\''");
     const socketFlag = this.socket ? `-S ${q(this.socket)} ` : "";
-    const cmd = `printf '%s' '${escaped}' | tmux ${socketFlag}load-buffer -`;
+    const cmd = `printf '%s' '${escaped}' | tmux ${socketFlag}load-buffer ${name ? `-b ${q(name)} ` : ""}-`;
     await hostExec(cmd, this.host);
   }
 
-  async pasteBuffer(target: string): Promise<void> {
-    await this.run("paste-buffer", "-t", target);
+  /** With `name`: paste that buffer and delete it (-d), so the text does not stay readable in `list-buffers`. */
+  async pasteBuffer(target: string, name?: string): Promise<void> {
+    if (!name) {
+      await this.run("paste-buffer", "-t", target);
+      return;
+    }
+    try {
+      await this.run("paste-buffer", "-d", "-b", name, "-t", target);
+    } catch (e) {
+      await this.run("delete-buffer", "-b", name).catch(() => {}); // pane gone: do not leave the text behind
+      throw e;
+    }
   }
 
   /**
@@ -547,8 +558,10 @@ export class Tmux {
     await this.exitModeIfNeeded(target);
     if (text.includes("\n") || text.length > 500) {
       // Buffer method — reliable for multiline/long content
-      await this.loadBuffer(text);
-      await this.pasteBuffer(target);
+      // One buffer per send: two sends at the same moment used to paste the later text into both panes.
+      const name = `maw-${crypto.randomUUID()}`;
+      await this.loadBuffer(text, name);
+      await this.pasteBuffer(target, name);
     } else {
       // Literal send — -l prevents tmux from interpreting special chars like |
       await this.sendKeysLiteral(target, text);
