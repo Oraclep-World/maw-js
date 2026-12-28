@@ -105,8 +105,9 @@ export default async function handler(ctx: InvokeContext): Promise<InvokeResult>
 
     // ─── Legacy ψ/inbox/ subcommands ───
     if (sub === "read") {
-      // maw inbox read <id>  — mark as read
-      await cmdInboxMarkRead(args[1] ?? "");
+      // maw inbox read <id> [--unseen]  — mark as read; refused while its text was never on screen
+      const rest = args.slice(1);
+      await cmdInboxMarkRead(positionalArgs(rest)[0] ?? "", { unseen: rest.includes("--unseen") });
     } else if (sub === "drain") {
       // maw inbox drain [oracle-name] --safe [--max N] [--older-than-hours H] [--json] [--dry-run]
       const rest = args.slice(1);

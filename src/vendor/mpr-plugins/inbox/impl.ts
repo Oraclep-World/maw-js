@@ -14,6 +14,7 @@ import {
   tmuxCmd,
   type PendingMessage,
 } from "maw-js/sdk";
+import { wasShown } from "./shown";
 
 // Re-export queue-store helpers so callers can import from one place.
 export {
@@ -768,13 +769,21 @@ export function resolveInboxMessage(msgs: InboxMessage[], query: string): InboxM
 }
 const AMBIGUOUS = Symbol("ambiguous");
 
-export async function cmdInboxMarkRead(id: string) {
-  if (!id) { console.error("usage: maw inbox read <id>"); return; }
-  const msgs = loadInboxMessages(resolveInboxDir());
+export async function cmdInboxMarkRead(id: string, opts: { unseen?: boolean } = {}) {
+  if (!id) { console.error("usage: maw inbox read <id> [--unseen]"); return; }
+  const dir = resolveInboxDir();
+  const msgs = loadInboxMessages(dir);
   const msg = resolveInboxMessage(msgs, id);
   if ((msg as any) === AMBIGUOUS) return;
   if (!msg) { console.error(`\x1b[31merror\x1b[0m: message not found: ${id}`); return; }
   if (msg.frontmatter.read) { console.log(`\x1b[90malready read:\x1b[0m ${msg.filename}`); return; }
+  if (!opts.unseen && wasShown(dir, msg) === false) {
+    // printed here, so it is on screen now and the next try goes through; the reason comes last, where `| tail -1` keeps it
+    console.log(`${msg.body}\n`);
+    console.error(`\x1b[31mnot closed\x1b[0m: ${msg.filename} was never shown in this house's session. Read it (printed above, or: maw inbox show ${msg.id}), then close it again; --unseen closes it unread.`);
+    process.exitCode = 1;
+    return;
+  }
   const content = readFileSync(msg.path, "utf-8");
   const updated = markInboxFrontmatterRead(content);
   if (updated === content) {
