@@ -1,6 +1,6 @@
 // maw inbox read refuses to close a letter whose text was never on screen in the house's session.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import handler from "../src/vendor/mpr-plugins/inbox/index";
@@ -20,7 +20,7 @@ const tool = (text: string, min = 1) => ({ type: "user", timestamp: at(min), mes
 const session = (name: string, ...records: unknown[]) => writeFileSync(join(sessions, `${name}.jsonl`), records.map(r => JSON.stringify(r)).join("\n") + "\n");
 const letter = (id: string, body: string, min = 0) => writeFileSync(join(inbox, `${id}.md`), `---\nfrom: a\nto: b\ntimestamp: ${at(min)}\nread: false\n---\n\n${body}\n`);
 const isRead = (id = ID) => /^read:\s*true\s*$/m.test(readFileSync(join(inbox, `${id}.md`), "utf-8"));
-const run = async (...args: string[]) => { process.exitCode = 0; const r: any = await handler({ source: "cli", args } as any); const code = process.exitCode; process.exitCode = 0; return { out: r.output ?? "", code }; };
+const run = async (...args: string[]) => { const r: any = await handler({ source: "cli", args } as any); process.exitCode = 0; return { out: r.output ?? "", code: r.ok ? 0 : r.exitCode ?? 1 }; };
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "maw-inbox-shown-")));
@@ -82,6 +82,7 @@ describe("maw inbox read: closed only when it was on screen", () => {
     "came in while it worked, as parts": () => queued([{ type: "text", text: TEXT }]),
     "opened with cat": () => tool(`---\nfrom: a\nread: false\n---\n\n${TEXT}\n`),
     "opened with cat two days later": () => tool(TEXT, 2 * 24 * 60),
+    "opened with a tool that numbers the lines": () => tool(TEXT.split("\n").map((l, i) => `     ${i + 9}\t${l}`).join("\n")),
   };
   for (const [name, record] of Object.entries(seen)) test(`shown: ${name}`, async () => {
     session("s1", typed("something else"), record());
@@ -94,6 +95,7 @@ describe("maw inbox read: closed only when it was on screen", () => {
     "the first 200 characters": () => tool(TEXT.slice(0, 200)),
     "a preview that a hook added": () => ({ type: "attachment", timestamp: at(1), attachment: { type: "hook_additional_context", content: [TEXT] } }),
     "the house's own answer": () => ({ type: "assistant", timestamp: at(1), message: { content: [{ type: "text", text: TEXT }] } }),
+    "typed, another letter with the same first 200 characters": () => typed(TEXT.slice(0, 213) + " something else altogether, in another place"),
     "an earlier letter that starts alike": () => typed(TEXT, -30),
     "a later letter that starts alike": () => typed(TEXT, 7 * 60),
   };
@@ -114,6 +116,29 @@ describe("maw inbox read: closed only when it was on screen", () => {
     writeFileSync(join(other, "s.jsonl"), JSON.stringify(typed("A third letter, with words of its own, shown elsewhere only.")) + "\n");
     expect((await run("read", "2026-01-10_10-02_a_third")).code).toBe(1);
   });
+
+  test("through the real command line: exit code 1 when it is refused, 0 when it is closed", () => {
+    session("s1", typed("something else"));
+    const plugins = join(root, "plugins");
+    mkdirSync(plugins);
+    symlinkSync(join(import.meta.dir, "../src/vendor/mpr-plugins/inbox"), join(plugins, "inbox"));
+    const maw = (...args: string[]) => {
+      const env: Record<string, string | undefined> = { ...process.env, HOME: root, MAW_HOME: join(root, "maw"), MAW_PLUGINS_DIR: plugins, TMUX: undefined, MAW_TEST_MODE: "1" };
+      const r = Bun.spawnSync({ cmd: [process.execPath, join(import.meta.dir, "../src/cli.ts"), "inbox", ...args], cwd: join(root, "house.one"), env, stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+      return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+    };
+    const refused = maw("read", ID);
+    expect(refused.out).toContain("not closed");
+    expect(refused.code).toBe(1);
+    expect(isRead()).toBe(false);
+    letter("2026-01-10_10-00_a_order-2", "Another one with nearly the same name.");
+    expect(maw("read", "a_order").code).toBe(1);                        // two letters fit: nothing closed
+    const closed = maw("read", ID, "--unseen");
+    expect(closed.out).toContain("marked read");
+    expect(closed.code).toBe(0);
+    expect(isRead()).toBe(true);
+    expect(maw("read", ID).code).toBe(0);                               // already read
+  }, 60_000);
 
   test("nobody can tell: closed as before", async () => {
     expect((await run("read", ID)).code).toBe(0);                       // no session at all (another agent, a script)

@@ -29,14 +29,14 @@ function carries(record: any, core: string, sent: number): boolean {
   const at = Date.parse(record.timestamp ?? "");
   if (at < sent - BEFORE_MS) return false;
   const content = queued ? record.attachment.prompt : record.message?.content;
-  const whole = squeeze(core);
-  if (!(at > sent + TYPED_WITHIN_MS)) {
-    const typed = textOf(content);
-    if (typed && squeeze(typed).includes(squeeze(core.slice(0, 60)))) return true;
-  }
+  const start = squeeze(core.slice(0, 300));                 // a listing shows about 50 characters: that is not reading
+  if (!(at > sent + TYPED_WITHIN_MS) && squeeze(textOf(content)).includes(start)) return true;
   if (!Array.isArray(content)) return false;
-  const opened = squeeze(core.slice(0, 300)) || whole;       // a listing shows about 50 characters: that is not reading
-  return content.some((x: any) => x?.type === "tool_result" && squeeze(textOf(x.content)).includes(opened));
+  return content.some((x: any) => {
+    if (x?.type !== "tool_result") return false;
+    const text = textOf(x.content);
+    return squeeze(text).includes(start) || squeeze(text.replace(/^ *\d+[\t→]/gm, "")).includes(start);   // the Read tool numbers the lines
+  });
 }
 
 /** true / false, or null when nobody can tell: no session of this repo since the letter came, or it took too long. */

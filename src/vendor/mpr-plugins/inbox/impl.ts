@@ -769,12 +769,13 @@ export function resolveInboxMessage(msgs: InboxMessage[], query: string): InboxM
 }
 const AMBIGUOUS = Symbol("ambiguous");
 
+/** false = the letter was not closed although it is there: the caller must end with an exit code other than 0. */
 export async function cmdInboxMarkRead(id: string, opts: { unseen?: boolean } = {}) {
   if (!id) { console.error("usage: maw inbox read <id> [--unseen]"); return; }
   const dir = resolveInboxDir();
   const msgs = loadInboxMessages(dir);
   const msg = resolveInboxMessage(msgs, id);
-  if ((msg as any) === AMBIGUOUS) return;
+  if ((msg as any) === AMBIGUOUS) return false;
   if (!msg) { console.error(`\x1b[31merror\x1b[0m: message not found: ${id}`); return; }
   if (msg.frontmatter.read) { console.log(`\x1b[90malready read:\x1b[0m ${msg.filename}`); return; }
   if (!opts.unseen && wasShown(dir, msg) === false) {
@@ -782,7 +783,7 @@ export async function cmdInboxMarkRead(id: string, opts: { unseen?: boolean } = 
     console.log(`${msg.body}\n`);
     console.error(`\x1b[31mnot closed\x1b[0m: ${msg.filename} was never shown in this house's session. Read it (printed above, or: maw inbox show ${msg.id}), then close it again; --unseen closes it unread.`);
     process.exitCode = 1;
-    return;
+    return false;
   }
   const content = readFileSync(msg.path, "utf-8");
   const updated = markInboxFrontmatterRead(content);

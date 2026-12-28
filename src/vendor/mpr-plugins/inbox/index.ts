@@ -107,7 +107,9 @@ export default async function handler(ctx: InvokeContext): Promise<InvokeResult>
     if (sub === "read") {
       // maw inbox read <id> [--unseen]  — mark as read; refused while its text was never on screen
       const rest = args.slice(1);
-      await cmdInboxMarkRead(positionalArgs(rest)[0] ?? "", { unseen: rest.includes("--unseen") });
+      const closed = await cmdInboxMarkRead(positionalArgs(rest)[0] ?? "", { unseen: rest.includes("--unseen") });
+      // the command line ends a plugin that answers ok with exit 0, whatever process.exitCode says
+      if (closed === false) return { ok: false, exitCode: 1, output: out() };
     } else if (sub === "drain") {
       // maw inbox drain [oracle-name] --safe [--max N] [--older-than-hours H] [--json] [--dry-run]
       const rest = args.slice(1);
